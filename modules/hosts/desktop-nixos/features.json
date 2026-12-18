@@ -57,6 +57,8 @@
       "wallpapers",
       "vm-launcher",
       "claude-code",
+      "cua-driver",
+      "cua-sandbox",
       "codex",
       "local-skills",
       "opencode",

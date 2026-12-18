@@ -76,6 +76,12 @@
     # downloads.
     llm-agents.url = "github:numtide/llm-agents.nix";
 
+    # trycua/cua monorepo; the `cua-driver` feature uses its `cua-driver`
+    # package and skill pack. No `follows`: upstream pins the nixpkgs and crane
+    # toolchain its CI tests the driver against. Bump with
+    # `nix flake update cua`.
+    cua.url = "github:trycua/cua";
+
     # Agent skill source, consumed as a raw file tree (flake = false) by the
     # `mattpocock-skills` feature, which links each skill folder into every
     # agent's skill root (~/.claude, ~/.agents, ~/.gemini).

@@ -97,3 +97,61 @@ of no longer exercising the greeter (which `sddm-theme` would want).
 compositor reports*, plus anything reachable through `niri msg action` and
 client-level typing. It cannot yet verify that a **keybind** is wired — only
 that the action behind it works.
+
+## 2026-12-19 — cua-driver's virtual pointer works around the missing seat (#69)
+
+**Symptom → question:** with no seat (entry above), nothing could click inside
+the guest. cua-driver drives niri through Wayland protocols, not input devices.
+Would its pointer reach the compositor anyway?
+
+**Result (tested live in `sandbox-fish`, gnome-calculator as the target):**
+
+| Input | Route | Works? |
+|---|---|---|
+| `click` with `scope:"desktop"` | `wlr-virtual-pointer` → niri | **yes.** Clicks go through the compositor: the first one dismissed niri's hotkey overlay and focused the window, then 1 + 2 = gave 3, and the Basic ▾ popover opened. |
+| `type_text`, foreground | virtual keyboard → focused client | **yes.** Read back over AT-SPI: `zażółć gęślą jaźń` came through exactly, 17 chars, NFC. The guest's font draws Polish diacritics detached (`zazółc´`), and `wtype` draws them the same way, so that is the font, not the input. |
+| `hotkey ctrl+alt+a` (app shortcut) | virtual keyboard | **yes.** Calculator switched to Advanced. |
+| `hotkey super+o` (niri bind, overview) | virtual keyboard | **no.** `niri msg overview-state` stays closed. Virtual-keyboard input is delivered to the focused client without passing niri's bind table. The first try even typed a plain `o` into the app. |
+| `get_window_state` | AT-SPI | **yes**, once the a11y bus runs: a 38-element tree with tokens. A per-window screenshot is refused (`surface_identity_unproven`: niri 26.04 does not report where a tiled window is). Use `get_desktop_state`/`sandbox shot` and desktop-scope clicks instead. |
+| any input before a window has focus | — | `delivery_mode:"foreground"` fails with "niri did not confirm focus" while the hotkey overlay is up, and background mode has no route on Wayland. A desktop-scope click is the way in. |
+
+**Consequence:** the sandbox can now verify pointer flows, typing and app
+shortcuts. It still cannot verify that a **niri keybind** is wired. That needs
+real device input, which still waits on the seat fix above.
+
+**Wiring:**
+- `modules/hosts/sandbox/default.nix` adds the same wrapped build the
+  `cua-driver` feature uses (`flake.cuaDriverPackage`), the AT-SPI bus, a
+  system-dconf `toolkit-accessibility` default, and a `cua-driver serve` user
+  service, so successive calls share one session and its element tokens.
+- `sandbox cua <tool> [json]` calls it. It also runs `sandbox cua list-tools`
+  and `sandbox cua describe <tool>`.
+
+**Gotchas found on the way:**
+- `org.a11y.Bus` is only D-Bus-*activatable* until something asks for it.
+  cua-driver's AX check reports "not reachable" in that state, so the service
+  `wants` `at-spi-dbus-bus.service`. Apps launched before the bus starts do
+  not show up in the tree.
+- `cua-driver call` does not start the daemon, and the socket appears about
+  1 s after the unit is active. The runner starts the unit and waits for the
+  socket.
+
+## 2026-12-19 — OPEN: `deploy` restarts SDDM, but niri survives it
+
+**Symptom:** after `sandbox deploy`, a user unit added by the new generation
+stayed `inactive` even though it is `wantedBy = graphical-session.target`.
+
+**Cause (observed):** `systemctl restart display-manager` restarts SDDM, which
+logs in again: a new `Class=user Seat=seat0 TTY=tty1` session appears. But the
+running niri (PID 973, started at boot) is `niri.service` in the user manager.
+It is not a child of SDDM, so it keeps running and `graphical-session.target`
+never goes down. So the runner's promise "the session comes back empty and
+matches the new generation" does not hold: niri keeps the old generation's
+config. New user units wanted by the target are not started.
+
+**Workaround in place:** `sandbox cua` starts its unit explicitly.
+
+**To fix properly:** make `deploy` restart the user session, e.g.
+`systemctl --user -M tester@ stop graphical-session.target niri.service` before
+restarting the display manager. Then check the new niri lands in the seat0
+session. It may also fix the seat bug above.

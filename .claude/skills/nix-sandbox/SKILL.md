@@ -1,6 +1,6 @@
 ---
 name: nix-sandbox
-description: Use when verifying that a feature of this nix-config actually works at runtime — not just that it evaluates or that its binary exists. Boots a live throwaway VM on the right monitor, installs the single feature into it, drives the real graphical session (niri msg, grim, ydotool), and reports back. Triggers: "sprawdź czy X działa", "przetestuj feature X", "/nix-sandbox", "odpal to w vmce", verifying a new or changed feature before switching the real host.
+description: Use when verifying that a feature of this nix-config actually works at runtime — not just that it evaluates or that its binary exists. Boots a live throwaway VM on the right monitor, installs the single feature into it, drives the real graphical session (niri msg, grim, cua-driver clicks and typing), and reports back. Triggers: "sprawdź czy X działa", "przetestuj feature X", "/nix-sandbox", "odpal to w vmce", verifying a new or changed feature before switching the real host.
 ---
 
 # Live sandbox (Tier-1-live)
@@ -52,7 +52,7 @@ exit $fail
 ```
 
 Available in the guest: `niri msg` (`-j` for JSON — the real window tree),
-`grim`, `wtype`, `ydotool`, `jq`, `systemctl`, `journalctl`.
+`grim`, `wtype`, `cua-driver`, `ydotool`, `jq`, `systemctl`, `journalctl`.
 
 **Wait for things, never sleep blindly.** llvmpipe is slow; a bare `sleep 1`
 buys a flaky check, and a flaky check teaches you to ignore red.
@@ -100,17 +100,39 @@ nix run .#sandbox -- exec -- niri msg action focus-column-right
 nix run .#sandbox -- exec -- journalctl --user -b --no-pager -n 50
 ```
 
-**Know what the sandbox can and cannot drive today** (see
-`modules/hosts/sandbox/notes.md`, 2026-09-19):
+Click, type and read accessibility trees through the guest's cua-driver
+daemon (`sandbox cua <tool> [json]`; `sandbox cua list-tools`, `sandbox cua
+describe <tool>`):
 
-- *Works:* reading the window tree, `grim`, any `niri msg action`, and
-  client-level typing with `wtype`.
-- *Does not work yet:* device-level input — `ydotool` and QMP `send-key` reach
-  nothing, because the guest's graphical session has no seat and therefore no
-  input-device ACLs.
+```bash
+nix run .#sandbox -- cua list_windows
+nix run .#sandbox -- cua click '{"scope":"desktop","x":682,"y":953}'   # sandbox shot coordinates
+nix run .#sandbox -- cua type_text '{"pid":1745,"window_id":4,"text":"zażółć","delivery_mode":"foreground"}'
+nix run .#sandbox -- cua get_window_state '{"pid":1745,"window_id":4}'  # AT-SPI tree, read values back
+```
+
+**Know what the sandbox can and cannot drive today** (see
+`modules/hosts/sandbox/notes.md`, 2026-12-19):
+
+- *Works:* reading the window tree, `grim`, any `niri msg action`, pointer
+  clicks with `sandbox cua click` (`scope:"desktop"`, through niri's
+  virtual-pointer protocol), typing including Polish characters, app shortcuts
+  such as Ctrl+Alt+A, and AT-SPI trees. Read typed text back with
+  `get_window_state`. The guest's font draws Polish diacritics detached, so a
+  screenshot cannot tell you whether they arrived.
+- *Gotchas:* use desktop-scope clicks with coordinates from `sandbox shot`. A
+  per-window screenshot is refused on niri, and `delivery_mode:"foreground"`
+  fails until some window has focus (niri's startup hotkey overlay holds it).
+  One desktop click dismisses the overlay and focuses what is under it.
+- *Does not work yet:* **niri keybinds.** Keyboard input reaches the focused
+  client and skips niri's bind table, and device-level input (`ydotool`, QMP
+  `send-key`) still has no seat.
 - *Consequence:* you can verify that **the action behind a keybind** works. You
   cannot yet verify that **the keybind itself** is wired. Do not report a
   keybind as working on the strength of its action — say which one you tested.
+- *Also:* `deploy` does not actually restart niri (notes.md, 2026-12-19). A
+  niri config change may need `niri msg action load-config-file --path …` in
+  the guest.
 
 Before a session exists (GRUB, boot, the greeter) `sandbox screendump` still
 gives a picture over QMP. Note it misses the hardware cursor plane — anything

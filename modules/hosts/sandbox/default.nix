@@ -83,6 +83,8 @@ in {
     modulesPath,
     ...
   }: let
+    cuaDriver = config.flake.cuaDriverPackage pkgs;
+
     # A command arriving over ssh lands in an empty environment, while every
     # tool the agent needs (niri msg, grim, wtype, ydotool) talks to a socket it
     # can only find through the session's env. Rather than have the runner guess
@@ -189,8 +191,41 @@ in {
       pkgs.grim # screenshots straight from the compositor
       pkgs.jq # `niri msg -j` is the guest's window tree
       pkgs.wtype # text and keysyms into the session
+      cuaDriver # pointer, keyboard and AT-SPI trees (`sandbox cua`)
       sandboxEnv
     ];
+
+    # cua-driver's pointer goes through niri's virtual-pointer protocol, a
+    # client-level route that needs no seat — the one thing ydotool and QMP
+    # input cannot do here (notes.md, 2026-12-19). It runs as a daemon so that
+    # successive `sandbox cua` calls share one session: AT-SPI element tokens
+    # are valid only inside the session that produced them. Bound to the
+    # graphical session, so `deploy`'s display-manager restart restarts it too.
+    systemd.user.services.cua-driver = {
+      description = "cua-driver daemon for the live sandbox";
+      wantedBy = ["graphical-session.target"];
+      partOf = ["graphical-session.target"];
+      # The a11y bus is only D-Bus-activatable; the driver's AX check looks for
+      # a running one and reports AT-SPI as unreachable otherwise.
+      wants = ["at-spi-dbus-bus.service"];
+      after = ["graphical-session.target" "at-spi-dbus-bus.service"];
+      serviceConfig = {
+        ExecStart = "${lib.getExe cuaDriver} serve";
+        Restart = "on-failure";
+      };
+    };
+
+    # The AT-SPI bus, so `get_window_state` can read an app's accessibility
+    # tree instead of only its pixels. GTK3 apps additionally expose their tree
+    # only with toolkit-accessibility on, set here as a system dconf default
+    # (no home-manager in the sandbox's own infrastructure).
+    services.gnome.at-spi2-core.enable = true;
+    programs.dconf = {
+      enable = true;
+      profiles.user.databases = [
+        {settings."org/gnome/desktop/interface".toolkit-accessibility = true;}
+      ];
+    };
 
     virtualisation = {
       # Deliberately modest: this VM runs *next to* a desktop session and an

@@ -115,7 +115,7 @@
         }
 
         cmd="''${1:-}"
-        [ -n "$cmd" ] || die "usage: sandbox {up|status|logs|red|check|deploy|shot|exec|key|screendump|down}"
+        [ -n "$cmd" ] || die "usage: sandbox {up|status|logs|red|check|deploy|shot|exec|cua|key|screendump|down}"
         shift || true
 
         case "$cmd" in
@@ -285,6 +285,32 @@
             else
               guest "$@"
             fi
+            ;;
+
+          # ── cua <tool> [json] ──────────────────────────────────────────────
+          # Pointer, keyboard and AT-SPI through the guest's cua-driver daemon
+          # (a user service of the sandbox base). The pointer is the point:
+          # it reaches niri where ydotool and QMP cannot. `sandbox cua
+          # list-tools` and `sandbox cua describe <tool>` show the surface.
+          cua)
+            [ $# -gt 0 ] || die "usage: sandbox cua <tool> [json] | list-tools | describe <tool>"
+            # The unit is wanted by graphical-session.target, but a deploy that
+            # adds it lands in a session whose target is already active
+            # (notes.md, 2026-12-19). Starting it is idempotent.
+            guest systemctl --user start cua-driver
+            # The socket appears a moment after the unit is "active".
+            for _ in $(seq 1 20); do
+              guest test -S .cache/cua-driver/cua-driver.sock && break
+              sleep 0.5
+            done
+            case "$1" in
+              list-tools|describe) guest cua-driver "$@" ;;
+              *)
+                json="''${2:-}"
+                [ -n "$json" ] || json='{}'
+                guest cua-driver call "$1" "$json"
+                ;;
+            esac
             ;;
 
           # ── key / screendump (pre-login only) ──────────────────────────────
