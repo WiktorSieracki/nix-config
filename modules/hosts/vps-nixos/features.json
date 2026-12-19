@@ -21,6 +21,7 @@
       "git",
       "ssh",
       "ssh-personal-hosts",
+      "wake-desktop",
       "syncthing",
       "t3code-server",
       "todoist-cli"

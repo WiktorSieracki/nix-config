@@ -131,8 +131,26 @@ for the full model; the harness lives in `modules/feature-tests.nix`. Key pieces
 | `laptopNixos`  | Eduroam WiFi, pstack; omits nvidia/mouse/latex/ollama/obsidian/waydroid/zeditor/handy/t3code/todoist |
 | `vpsNixos`     | Headless cloud VPS: t3code-server + agents over Tailscale, todoist-cli, disko layout, installed with nixos-anywhere (see `modules/hosts/vps-nixos/notes.md`) |
 
-Features no host enables (e.g. `wacom`, `cursor-ide`, `affine`) are kept on
-purpose — switch them on in `features.json` when needed.
+Features no host enables (e.g. `wacom`, `cursor-ide`, `computer-use-linux`) are
+kept on purpose — switch them on in `features.json` when needed.
+
+### Remote power-on (Wake-on-LAN)
+
+`desktopNixos` can be powered on from anywhere, even from a full shutdown:
+
+- **From the S24:** open `http://galaxy-a71:8080/cgi-bin/wake` (a home-screen
+  bookmark; needs Tailscale on the phone, works over mobile data).
+- **From the VPS or the laptop:** `wake-desktop` (sends the packet, then waits
+  until `desktopnixos` answers; `--no-wait` to skip the wait).
+
+How it works: a powered-off host is not on the tailnet and a magic packet is a
+LAN broadcast, so the always-home relay — the old Galaxy A71 on the charger
+(`galaxy-a71` on the tailnet, Termux with sshd on :8022 and busybox httpd on
+:8080) — broadcasts it on the home LAN. The desktop side is the `wake-on-lan`
+feature (NetworkManager `ethernet.wake-on-lan = magic`) plus BIOS settings
+(ErP Ready off, Resume by PCI-E on); the client side is `wake-desktop`. Relay
+setup, its keys (the VPS key is restricted to `command=wake`) and the gotchas
+are in `modules/features/wake-on-lan/notes.md`.
 
 There are also two image-only hosts in `modules/hosts/{iso,vm}/`. `iso` builds a
 **minimal installer** — the `core` floor plus `nix` and `fish`, with `git` added

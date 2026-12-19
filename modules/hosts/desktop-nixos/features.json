@@ -6,6 +6,7 @@
     "nvidia",
     "nix",
     "zram",
+    "wake-on-lan",
     "sops",
     "cachix",
     "tailscale",
