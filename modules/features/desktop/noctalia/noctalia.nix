@@ -12,6 +12,10 @@
     environment.systemPackages = [
       self.packages.${pkgs.stdenv.hostPlatform.system}.myNoctalia
       self.packages.${pkgs.stdenv.hostPlatform.system}.noctalia-ipc
+      # The file-search launcher plugin (`>file`) shells out to `fd`. Without
+      # it the fd process never starts, so no exit is reported and the
+      # launcher sits on "Searching..." forever instead of showing an error.
+      pkgs.fd
     ];
   };
 
@@ -198,6 +202,13 @@
                 defaultSettings = {
                   refreshInterval = 5000;
                 };
+              }
+              # Shown only while an AI agent works in its hidden desktop
+              # (agent-workspace-linux feature, which ships the plugin); click
+              # for a live preview, pause and stop. Empty slot elsewhere.
+              {
+                id = "plugin:agent-workspace";
+                defaultSettings = {};
               }
               # Todoist: Inbox + today. The plugin ships with the `todoist`
               # feature (apps/todoist/noctalia-plugin); on a host without that

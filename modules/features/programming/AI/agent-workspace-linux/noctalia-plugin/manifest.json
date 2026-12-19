@@ -1,0 +1,22 @@
+{
+  "id": "agent-workspace",
+  "name": "Agent workspace",
+  "version": "0.1.0",
+  "minNoctaliaVersion": "4.0.0",
+  "author": "Wiktor Sieracki",
+  "license": "MIT",
+  "repository": "https://github.com/WiktorSieracki/nix-config",
+  "description": "Shows in the bar while an AI agent works in its hidden agent-workspace-linux desktop: live preview, pause and stop.",
+  "tags": ["Bar", "Panel", "Productivity"],
+  "entryPoints": {
+    "main": "Main.qml",
+    "barWidget": "BarWidget.qml",
+    "panel": "Panel.qml"
+  },
+  "dependencies": {
+    "plugins": []
+  },
+  "metadata": {
+    "defaultSettings": {}
+  }
+}
