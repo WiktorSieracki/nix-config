@@ -26,3 +26,23 @@
   update.
 - First login on a new machine sends an authorization email to the account's
   address (once per computer).
+
+## 2026-11-20 — clicking the launcher sometimes does nothing
+
+- Cause: `buildFHSEnv` passes `--die-with-parent` to bwrap by default, which
+  sets `PR_SET_PDEATHSIG(SIGKILL)`. niri (systemd build) spawns via a double
+  fork whose intermediate child waits until the transient `app-niri-*.scope`
+  is created over D-Bus and only then exits. When bwrap arms the death signal
+  before that exit, bwrap + the game are SIGKILLed silently: a scope shows up
+  in `journalctl --user`, but no `clientlog-*.log` and no window. Spawning via
+  `sh -c pokexgames` (or under strace) usually wins the race, which is why it
+  looked random. Upstream: niri-wm/niri#3482, containers/bubblewrap#692.
+  Fix: `dieWithParent = false`.
+- The client drops its own `~/.local/share/applications/pxgme.desktop`
+  (Exec = the raw `pxgme-linux`), a second "PokeXGames" entry in the launcher.
+  It runs outside the FHS env, so on NixOS it never starts. The launcher now
+  overwrites it with a `Hidden=true` stub on every start; the client writes the
+  file only when it is missing (it was dated 2026-10-24, the first start).
+- On a niri logout the client does not exit: it stays alive without a window
+  (seen 2026-11-20, killed by hand). Kill leftover `pxgme-linux` after a
+  relogin if the game misbehaves.

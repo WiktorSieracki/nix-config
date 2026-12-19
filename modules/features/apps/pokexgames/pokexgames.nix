@@ -31,6 +31,14 @@ let
         ${pkgs.unzip}/bin/unzip -qo ${src} -d "$dir"
         chmod +x "$dir/pxgme-linux"
       fi
+      # On its first start the client drops its own launcher entry, which execs
+      # the raw binary outside this FHS env and so never starts on NixOS. Shadow
+      # it with a hidden stub (the client only writes the file when missing).
+      apps="''${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+      mkdir -p "$apps"
+      printf '[Desktop Entry]\nType=Application\nName=PokeXGames\nHidden=true\nNoDisplay=true\n' \
+        > "$apps/pxgme.desktop"
+
       cd "$dir"
       exec ./pxgme-linux "$@"
     '';
@@ -41,6 +49,12 @@ let
     pkgs.buildFHSEnv {
       name = "pokexgames";
       runScript = launcher;
+      # bwrap's --die-with-parent (PR_SET_PDEATHSIG) races niri's double fork:
+      # niri's intermediate child lingers until the systemd scope exists, and
+      # when it exits after bwrap armed the signal the game is SIGKILLed before
+      # it opens a window — clicking the launcher then "sometimes" does nothing.
+      # See notes.md (2026-11-20).
+      dieWithParent = false;
       targetPkgs = p:
         with p; [
           fontconfig
@@ -89,6 +103,7 @@ in {
       machine.execute("timeout 30 pokexgames")
       machine.succeed("test -x /root/.local/share/pokexgames/pxgme-linux")
       machine.succeed("test -f /root/.local/share/pokexgames/assets/init.klua")
+      machine.succeed("grep -qx Hidden=true /root/.local/share/applications/pxgme.desktop")
     '';
   };
 }
