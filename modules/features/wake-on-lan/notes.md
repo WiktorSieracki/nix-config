@@ -50,10 +50,10 @@
   whitelist (`dumpsys deviceidle whitelist +<pkg>`).
 - After a phone reboot with a screen-lock PIN, nothing app-level starts until
   the first unlock (credential-encrypted storage): Tailscale stays offline and
-  Termux:Boot does not run. Seen 2026-12-19 — even after the unlock the boot
-  script did not run; services were started by hand. Remove the PIN on the
-  relay, then re-test a reboot.
+  Termux:Boot does not run (even after the unlock the boot script did not run;
+  services had to be started by hand). The relay therefore has no screen lock
+  (PIN removed 2026-12-19); after that a reboot brought Tailscale, sshd and
+  httpd back on their own (verified within ~5 min, from the VPS over Tailscale).
 - End-to-end test 2026-12-19 (BIOS: ErP Ready off, Resume by PCI-E on):
-  desktop powered off at 16:02:12, back at 16:02:40. The journal cannot tell a
-  magic packet from the power button; whether the wake link did it is not yet
-  confirmed.
+  desktop powered off at 16:02:12, woken at 16:02:40 by the S24 wake link —
+  the full chain S24 → Tailscale → A71 → magic packet → S5 wake works.
