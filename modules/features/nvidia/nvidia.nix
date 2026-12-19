@@ -11,6 +11,13 @@
     # rootless Docker reads (it has no privileged runtime hook). Consume it from
     # compose with `driver: cdi` + `device_ids: [nvidia.com/gpu=all]`.
     hardware.nvidia-container-toolkit.enable = true;
+
+    # Prebuilt CUDA-enabled packages (e.g. Blender with Cycles CUDA/OptiX, see
+    # apps/blender). Official NixOS CUDA cache; key from https://cache.nixos-cuda.org
+    nix.settings = {
+      substituters = ["https://cache.nixos-cuda.org"];
+      trusted-public-keys = ["cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M="];
+    };
   };
 
   # No NVIDIA GPU in a VM — the driver is inert, so runtime is untestable. The
