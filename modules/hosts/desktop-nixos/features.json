@@ -30,7 +30,8 @@
     "hcloud",
     "printing",
     "hardware-health",
-    "appimage"
+    "appimage",
+    "affine"
   ],
   "users": {
     "wiktor": [
@@ -59,6 +60,7 @@
       "claude-code",
       "cua-driver",
       "cua-sandbox",
+      "agent-workspace-linux",
       "codex",
       "local-skills",
       "opencode",
@@ -67,8 +69,8 @@
       "todoist",
       "bitwarden",
       "pokexgames",
-      "agent-workspace-linux",
-      "lmms"
+      "lmms",
+      "modrinth"
     ],
     "work": [
       "fish",
