@@ -46,7 +46,9 @@
       "discord",
       "localsend",
       "wallpapers",
-      "blender"
+      "blender",
+      "t3code",
+      "t3code-server"
     ]
   }
 }
