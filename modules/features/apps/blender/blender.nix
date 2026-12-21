@@ -1,7 +1,6 @@
 {inputs, ...}: {
   flake.modules.homeManager.blender = {
     pkgs,
-    lib,
     osConfig,
     ...
   }: let

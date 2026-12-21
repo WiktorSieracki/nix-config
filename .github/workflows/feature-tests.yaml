@@ -125,11 +125,18 @@ jobs:
       # --inputs-from: take nix-fast-build from the nixpkgs in flake.lock, not
       # from whatever `nixpkgs` the global registry points at that day. Same
       # tool version for every run of a commit, and no second nixpkgs to fetch.
+      # Workers and jobs are capped because the defaults (one evaluator per CPU,
+      # 4 GiB each, plus one build per CPU) can claim all 16 GB of the runner
+      # before a single VM boots; it then dies without leaving a log ("The hosted
+      # runner lost communication with the server").
       - name: Build feature tests of enabled features
         run: |
           nix run --inputs-from . nixpkgs#nix-fast-build -- \
             --no-nom \
             --skip-cached \
+            --eval-workers 2 \
+            --eval-max-memory-size 3072 \
+            --max-jobs 2 \
             --retries 2 \
             --cachix-cache wiktor-nixos \
             --flake '.#legacyPackages.x86_64-linux.ciChecks'
