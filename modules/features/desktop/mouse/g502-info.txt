@@ -1,0 +1,116 @@
+warbling-mara - Logitech G502 HERO Gaming Mouse
+             Model: usb:046d:c08b:0
+       Device Type: Mouse
+ Number of Buttons: 11
+    Number of Leds: 2
+Number of Profiles: 5
+Profile 0:
+  Name: n/a
+  Report Rate: 1000Hz
+  Resolutions:
+    0: 1200dpi
+    1: 800dpi (active) (default)
+    2: 3200dpi
+    3: 6400dpi
+    4: 100dpi (disabled)
+  Button: 0 is mapped to 'button 1'
+  Button: 1 is mapped to 'button 2'
+  Button: 2 is mapped to 'button 3'
+  Button: 3 is mapped to 'button 4'
+  Button: 4 is mapped to 'button 5'
+  Button: 5 is mapped to 'second-mode'
+  Button: 6 is mapped to macro '↕KEY_F14'
+  Button: 7 is mapped to macro '↕KEY_F13'
+  Button: 8 is mapped to none
+  Button: 9 is mapped to 'wheel-right'
+  Button: 10 is mapped to 'wheel-left'
+  LED: 0, depth: rgb, mode: on, color: 000000
+  LED: 1, depth: rgb, mode: on, color: 000000
+Profile 1: (active)
+  Name: n/a
+  Report Rate: 1000Hz
+  Resolutions:
+    0: 400dpi
+    1: 800dpi (active)
+    2: 1600dpi (default)
+    3: 2400dpi
+    4: 100dpi (disabled)
+  Button: 0 is mapped to 'button 1'
+  Button: 1 is mapped to 'button 2'
+  Button: 2 is mapped to 'button 3'
+  Button: 3 is mapped to 'button 4'
+  Button: 4 is mapped to 'button 5'
+  Button: 5 is mapped to 'resolution-alternate'
+  Button: 6 is mapped to 'resolution-down'
+  Button: 7 is mapped to 'resolution-up'
+  Button: 8 is mapped to 'profile-cycle-up'
+  Button: 9 is mapped to 'wheel-right'
+  Button: 10 is mapped to 'wheel-left'
+  LED: 0, depth: rgb, mode: breathing, color: 00dcff, duration: 8000, brightness: 255
+  LED: 1, depth: rgb, mode: breathing, color: 00dcff, duration: 8000, brightness: 255
+Profile 2:
+  Name: n/a
+  Report Rate: 500Hz
+  Resolutions:
+    0: 2400dpi (active) (default)
+    1: 100dpi (disabled)
+    2: 100dpi (disabled)
+    3: 100dpi (disabled)
+    4: 100dpi (disabled)
+  Button: 0 is mapped to 'button 1'
+  Button: 1 is mapped to 'button 2'
+  Button: 2 is mapped to 'button 3'
+  Button: 3 is mapped to macro '↓KEY_LEFTALT ↕KEY_F13 ↑KEY_LEFTALT'
+  Button: 4 is mapped to 'button 5'
+  Button: 5 is mapped to 'second-mode'
+  Button: 6 is mapped to macro '↓KEY_LEFTCTRL ↕KEY_C ↑KEY_LEFTCTRL'
+  Button: 7 is mapped to macro '↓KEY_LEFTCTRL ↕KEY_V ↑KEY_LEFTCTRL'
+  Button: 8 is mapped to macro '↕KEY_F14'
+  Button: 9 is mapped to 'wheel-right'
+  Button: 10 is mapped to 'wheel-left'
+  LED: 0, depth: rgb, mode: on, color: ffffff
+  LED: 1, depth: rgb, mode: on, color: ffffff
+Profile 3:
+  Name: n/a
+  Report Rate: 1000Hz
+  Resolutions:
+    0: 3200dpi (active) (default)
+    1: 100dpi (disabled)
+    2: 100dpi (disabled)
+    3: 100dpi (disabled)
+    4: 100dpi (disabled)
+  Button: 0 is mapped to 'button 1'
+  Button: 1 is mapped to 'button 2'
+  Button: 2 is mapped to 'button 3'
+  Button: 3 is mapped to 'button 4'
+  Button: 4 is mapped to 'button 5'
+  Button: 5 is mapped to 'resolution-alternate'
+  Button: 6 is mapped to 'resolution-down'
+  Button: 7 is mapped to 'resolution-up'
+  Button: 8 is mapped to 'profile-cycle-up'
+  Button: 9 is mapped to 'wheel-right'
+  Button: 10 is mapped to 'wheel-left'
+  LED: 0, depth: rgb, mode: on, color: ffdc00
+  LED: 1, depth: rgb, mode: on, color: ffdc00
+Profile 4:
+  Name: n/a
+  Report Rate: 1000Hz
+  Resolutions:
+    0: 6400dpi (active) (default)
+    1: 100dpi (disabled)
+    2: 100dpi (disabled)
+    3: 100dpi (disabled)
+    4: 100dpi (disabled)
+  Button: 0 is mapped to 'button 1'
+  Button: 1 is mapped to 'button 2'
+  Button: 2 is mapped to 'button 3'
+  Button: 3 is mapped to 'button 4'
+  Button: 4 is mapped to 'button 5'
+  Button: 5 is mapped to 'resolution-alternate'
+  Button: 6 is mapped to 'resolution-down'
+  Button: 7 is mapped to 'resolution-up'
+  Button: 8 is mapped to 'profile-cycle-up'
+  Button: 9 is mapped to 'wheel-right'
+  Button: 10 is mapped to 'wheel-left'
+  LED: 0, depth: rgb, mode: on, color: 8000ff
+  LED: 1, depth: rgb, mode: on, color: 8000ff
