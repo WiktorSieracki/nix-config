@@ -118,6 +118,11 @@ jobs:
             build-dir = /nix/build
       - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
+          # By default the action runs `cachix use`, whose user-level nix.conf
+          # replaces the substituter list set above and drops cache.numtide.com,
+          # so the runner compiled codex & co. until it ran out of memory.
+          # wiktor-nixos is already in that list.
+          skipAddingSubstituter: true
           name: wiktor-nixos
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
       # ciChecks = every check except the feature tests of features no host
