@@ -38,11 +38,11 @@ in {
     # Linked file by file (`recursive`) so each directory stays writable for
     # the settings.json noctalia keeps there.
     xdg.configFile = lib.listToAttrs (map (name:
-      lib.nameValuePair "noctalia/plugins/${name}" {
-        source = "${mkPlugins pkgs}/${name}";
-        recursive = true;
-      })
-    plugins);
+        lib.nameValuePair "noctalia/plugins/${name}" {
+          source = "${mkPlugins pkgs}/${name}";
+          recursive = true;
+        })
+      plugins);
 
     # noctalia loads only plugins flagged enabled in its runtime plugins.json.
     home.activation.enableNoctaliaPlugins = lib.hm.dag.entryAfter ["writeBoundary"] ''
