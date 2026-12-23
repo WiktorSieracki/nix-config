@@ -1,0 +1,58 @@
+name: Set up Nix
+description: >-
+  Install Nix with this repo's binary caches. Run actions/checkout first.
+  With `vm`, also prepare the runner for NixOS VM tests: more room on /nix and
+  access to KVM.
+
+inputs:
+  vm:
+    description: 'Set to "true" for jobs that boot VMs or build large packages.'
+    default: 'false'
+  cachix-auth-token:
+    description: Token to push results to the wiktor-nixos cache. Empty means pull only.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    # root-safe-haven: the action carves an expansion disk out of / and the
+    # default 2 GB reserve is not enough for the runner's own diag logs — a large
+    # build log filled / and killed the worker itself with ENOSPC (while /nix
+    # still had ~95 GB free).
+    - name: Free disk space
+      if: inputs.vm == 'true'
+      uses: wimpysworld/nothing-but-nix@b2574ec1cf1462bee0a34de0fb6ff11ad3c43cb2 # v12
+      with:
+        root-safe-haven: '12288'
+    - name: Enable KVM
+      if: inputs.vm == 'true'
+      shell: bash
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+          | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+    # The caches are listed here rather than in flake.nix's nixConfig (which this
+    # repo deliberately does not have -- see the comment there).
+    # build-dir MUST point at the /nix volume (nothing-but-nix creates /nix/build
+    # exactly for this): without it the daemon builds the VM images in /tmp on /,
+    # where little is left after the carve-out.
+    - name: Install Nix
+      uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      with:
+        extra_nix_config: |
+          experimental-features = nix-command flakes
+          extra-substituters = https://nix-community.cachix.org https://cache.numtide.com https://wiktor-nixos.cachix.org
+          extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs= niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g= wiktor-nixos.cachix.org-1:3DOZHbBhM0h+YZFUZ1zZikBSLC7cTbZglgQEhF7Gi2M=
+          ${{ inputs.vm == 'true' && 'build-dir = /nix/build' || '' }}
+    # Pushes everything the job builds. By default the action runs `cachix use`,
+    # whose user-level nix.conf replaces the substituter list set above and drops
+    # cache.numtide.com, so the runner compiled codex & co. until it ran out of
+    # memory. wiktor-nixos is already in that list.
+    - name: Set up Cachix
+      if: inputs.cachix-auth-token != ''
+      uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      with:
+        skipAddingSubstituter: true
+        name: wiktor-nixos
+        authToken: ${{ inputs.cachix-auth-token }}

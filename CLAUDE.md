@@ -104,6 +104,8 @@ for the full model; the harness lives in `modules/feature-tests.nix`. Key pieces
   except the feature tests of features no host (`flake.hostSpecs`) enables.
   Unused features keep their test and their `feature-coverage` audit; listing
   one in a host's `features.json` puts its test back in CI.
+  They run on the pull request, one runner per check, and only the ones whose
+  result is not in Cachix yet. `main` requires the summary job `ci-ok`.
 - **`feature-coverage`** — an eval-time check that **fails** if any feature module
   lacks `featureMeta` or a feature test, so coverage can't silently regress.
 - **`core` vs `desktop`** — `flake.modules.nixos.nixos` is the irreducible `core`
