@@ -12,10 +12,6 @@
     environment.systemPackages = [
       self.packages.${pkgs.stdenv.hostPlatform.system}.myNoctalia
       self.packages.${pkgs.stdenv.hostPlatform.system}.noctalia-ipc
-      # The file-search launcher plugin (`>file`) shells out to `fd`. Without
-      # it the fd process never starts, so no exit is reported and the
-      # launcher sits on "Searching..." forever instead of showing an error.
-      pkgs.fd
     ];
   };
 
