@@ -40,7 +40,11 @@
     # Folders open in the file manager. Without an explicit default, any app that
     # claims inode/directory can win: VS Code did, so `>file` in the launcher
     # opened folders there. A user's own ~/.config/mimeapps.list still wins.
-    xdg.mime.defaultApplications."inode/directory" = "org.gnome.Nautilus.desktop";
+    # PDFs likewise went to Brave.
+    xdg.mime.defaultApplications = {
+      "inode/directory" = "org.gnome.Nautilus.desktop";
+      "application/pdf" = "org.gnome.Evince.desktop";
+    };
 
     environment.systemPackages = with pkgs; [
       bibata-cursors # greeter cursor (settings.Theme.CursorTheme above)
@@ -81,6 +85,7 @@
       machine.succeed("grep -q 'CursorTheme=Bibata-Modern-Ice' /etc/sddm.conf.d/00-nixos.conf")
       machine.succeed("grep -qx 'inode/directory=org.gnome.Nautilus.desktop' /etc/xdg/mimeapps.list")
       machine.succeed("test -e /run/current-system/sw/share/applications/org.gnome.Nautilus.desktop")
+      machine.succeed("grep -qx 'application/pdf=org.gnome.Evince.desktop' /etc/xdg/mimeapps.list")
     '';
   };
 }

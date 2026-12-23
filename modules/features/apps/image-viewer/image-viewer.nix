@@ -57,6 +57,7 @@ in {
           ("image/png", "org.gnome.Loupe.desktop"),
           ("image/jpeg", "org.gnome.Loupe.desktop"),
           ("inode/directory", "org.gnome.Nautilus.desktop"),
+          ("application/pdf", "org.gnome.Evince.desktop"),
       ]:
           got = machine.succeed(f"xdg-mime query default {mime}").strip()
           assert got == app, f"{mime} opens in {got}"
