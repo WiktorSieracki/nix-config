@@ -162,6 +162,14 @@ excluding hardware-specific modules (nvidia/wacom/mouse) and secret-dependent
 ones (sops/git/eduroam/...) that can't activate without the real machine's SOPS
 key.
 
+## Weekly updates
+
+Every Monday `update-flake-lock.yaml` opens a PR with a new `flake.lock` and runs
+the full feature tests on it. Every Tuesday a T3 Code scheduled task on the VPS
+follows `.claude/skills/weekly-update/SKILL.md`: it repairs that PR, bumps the
+hand-pinned packages of enabled features, merges what is green and leaves a
+Todoist task to switch the desktop and the laptop. It never switches a host.
+
 ## Secrets (SOPS)
 
 Secrets live in `secrets.yaml` (SOPS-encrypted). Decryption key is `/home/wiktor/.ssh/id_ed25519` (`sops.age.sshKeyPaths` in `modules/features/sops/sops.nix`; `.sops.yaml` only lists the recipients each file is encrypted to). Modules access secrets via `sops.secrets.<name>` and `sops.templates.*`. Eval or activation failures related to sops are typically key/setup issues, not module syntax errors.
