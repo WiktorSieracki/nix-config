@@ -1,6 +1,6 @@
 # feature notes: niri
 
-*Last updated: 2026-08-29*
+*Last updated: 2026-12-23*
 
 ## Gotcha: noctalia IPC binds must not bake a store path (2026-08-22)
 
@@ -81,3 +81,17 @@ niri's `ext-idle-notify-v1` clock and therefore `IdleService` entirely.
 enable` after pinning the wallpaper, so every session starts inhibited; the bar /
 control-center toggle still turns it off for the rest of the session. The idle
 timeouts are deliberately left enabled so that toggle has something to re-arm.
+
+## Gotcha: the scratchpad workspace must not be permanent (2026-12-23)
+
+**Symptom**: hiding the floating terminal (`Mod+Shift+Return`) could do nothing.
+**Cause**: niri has no minimize, so hidden windows sit on a `scratch` workspace.
+Declared in the config, it is an ordinary workspace reachable with `Mod+<n>`;
+while working on it, "hide" moved the window to where it already was.
+**Fix**: `scratchpad.sh` names the trailing empty workspace on demand and drops
+the name once it is empty. Hidden windows remain visible in the overview: niri
+has no hidden workspaces (niri discussion #2574).
+**Testing**: run it in niri nested in a headless sway, with a private
+`XDG_RUNTIME_DIR` under `dbus-run-session` (without a session bus ghostty gets the app-id
+`GTK Application`, so the script never finds it). `wtype` keys did not reach
+niri's binds there; call the script directly.
