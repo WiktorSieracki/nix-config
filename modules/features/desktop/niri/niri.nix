@@ -55,6 +55,30 @@ in {
       map (fn: fn {inherit pkgs lib;})
       (builtins.attrValues config.flake.niriSpawnAtStartup);
     noctaliaCall = command: "${lib.getExe self'.packages.noctalia-ipc} call ${command}";
+    # A floating terminal with a filterable list; the key that opens it closes it.
+    # --no-sort keeps the order of importance while filtering.
+    shortcutsWindow = binds:
+      pkgs.writeShellApplication {
+        name = "shortcuts";
+        runtimeInputs = [pkgs.jq pkgs.fzf pkgs.${terminal}];
+        text = ''
+          if [ "''${1:-}" = list ]; then
+            fzf --ansi --no-sort --exact --ignore-case --layout=reverse --info=hidden \
+              --prompt='search: ' --color=16,bg+:-1 --no-scrollbar --gutter=' ' \
+              < ${pkgs.writeText "shortcuts.txt" (import ./_shortcuts.nix {inherit lib binds;})} \
+              > /dev/null || true
+            exit 0
+          fi
+          id=$(niri msg -j windows | jq 'map(select(.app_id == "${shortcutsAppId}")) | first.id // empty')
+          if [ -n "$id" ]; then
+            niri msg action close-window --id "$id"
+          else
+            exec ghostty --class=${shortcutsAppId} --gtk-single-instance=false \
+              --window-width=84 --window-height=42 -e "$0" list
+          fi
+        '';
+      };
+    shortcutsAppId = "com.shortcuts.List";
     mediaKey = command: _: {
       props."allow-when-locked" = true;
       content."spawn-sh" = noctaliaCall command;
@@ -70,6 +94,8 @@ in {
           ]
           ++ extraSpawnAtStartup;
         prefer-no-csd = _: {};
+        # Mod+Shift+/ opens our own list instead.
+        hotkey-overlay.skip-at-startup = _: {};
         xwayland-satellite.path = lib.getExe pkgs.xwayland-satellite;
         input = {
           keyboard.xkb.layout = "pl";
@@ -115,7 +141,7 @@ in {
           extraWindowRules
           ++ [
             {
-              matches = [{app-id = "qalculate-gtk";}];
+              matches = [{app-id = "qalculate-gtk";} {app-id = "^com\\.shortcuts\\.List$";}];
               open-floating = true;
             }
           ];
@@ -127,177 +153,187 @@ in {
           }
         ];
 
-        binds =
-          extraBinds
-          // {
-            "Mod+W" = _: {
-              props = {
-                repeat = false;
+        binds = let
+          binds =
+            extraBinds
+            // {
+              "Mod+W" = _: {
+                props = {
+                  repeat = false;
+                };
+                content = {
+                  "close-window" = _: {};
+                };
               };
-              content = {
-                "close-window" = _: {};
+
+              # noctalia IPC goes through noctalia-ipc (see noctalia.nix): it
+              # resolves the running instance's client at invocation time, so the
+              # bind keeps working when this config and the running noctalia come
+              # from different generations.
+              "Mod+Space".spawn-sh = noctaliaCall "launcher toggle";
+
+              "Mod+F" = _: {
+                props."hotkey-overlay-title" = "Cycle window width: 100% / 50%";
+                content."switch-preset-column-width" = _: {};
               };
-            };
-
-            # noctalia IPC goes through noctalia-ipc (see noctalia.nix): it
-            # resolves the running instance's client at invocation time, so the
-            # bind keeps working when this config and the running noctalia come
-            # from different generations.
-            "Mod+Space".spawn-sh = noctaliaCall "launcher toggle";
-
-            "Mod+F" = _: {
-              props."hotkey-overlay-title" = "Cycle window width: 100% / 50%";
-              content."switch-preset-column-width" = _: {};
-            };
-            # Pop the focused window out of its column as a floating window
-            # (and back into the tiling layout on the next press).
-            "Mod+Shift+F" = _: {
-              props."hotkey-overlay-title" = "Toggle floating window";
-              content."toggle-window-floating" = _: {};
-            };
-
-            "Mod+Shift+W" = _: {
-              props."hotkey-overlay-title" = "Toggle fullscreen";
-              content."fullscreen-window" = _: {};
-            };
-
-            "Mod+Z" = _: {
-              props."hotkey-overlay-title" = "Search open windows";
-              content."spawn-sh" = noctaliaCall "launcher windows";
-            };
-
-            "Mod+O" = _: {
-              props = {
-                repeat = false;
+              # Pop the focused window out of its column as a floating window
+              # (and back into the tiling layout on the next press).
+              "Mod+Shift+F" = _: {
+                props."hotkey-overlay-title" = "Toggle floating window";
+                content."toggle-window-floating" = _: {};
               };
-              content = {
-                "toggle-overview" = _: {};
+
+              "Mod+Shift+W" = _: {
+                props."hotkey-overlay-title" = "Toggle fullscreen";
+                content."fullscreen-window" = _: {};
               };
-            };
 
-            "Mod+P".spawn-sh = noctaliaCall "sessionMenu toggle";
-
-            "Mod+Escape" = _: {
-              props."hotkey-overlay-title" = "Lock the screen";
-              content."spawn-sh" = noctaliaCall "lockScreen lock";
-            };
-            "Mod+I" = _: {
-              props."hotkey-overlay-title" = "Pick an emoji";
-              content."spawn-sh" = noctaliaCall "launcher emoji";
-            };
-
-            "Mod+Shift+Slash".show-hotkey-overlay = _: {};
-
-            "Mod+H".focus-column-left = _: {};
-            "Mod+L".focus-column-right = _: {};
-            "Mod+K".focus-window-up = _: {};
-            "Mod+J".focus-window-down = _: {};
-
-            "Mod+Left".focus-column-left = _: {};
-            "Mod+Right".focus-column-right = _: {};
-            "Mod+Up".focus-window-up = _: {};
-            "Mod+Down".focus-window-down = _: {};
-
-            "Mod+Shift+H".move-column-left = _: {};
-            "Mod+Shift+L".move-column-right = _: {};
-            "Mod+Shift+K".move-window-up = _: {};
-            "Mod+Shift+J".move-window-down = _: {};
-
-            "Mod+Ctrl+H".focus-monitor-left = _: {};
-            "Mod+Ctrl+L".focus-monitor-right = _: {};
-            "Mod+Ctrl+Shift+H".move-column-to-monitor-left = _: {};
-            "Mod+Ctrl+Shift+L".move-column-to-monitor-right = _: {};
-
-            "Mod+Comma" = _: {
-              props."hotkey-overlay-title" = "Pull the next window into this column";
-              content."consume-window-into-column" = _: {};
-            };
-            "Mod+Period" = _: {
-              props."hotkey-overlay-title" = "Push a window out of this column";
-              content."expel-window-from-column" = _: {};
-            };
-
-            "Mod+Tab" = _: {
-              props."hotkey-overlay-title" = "Back to the previous workspace";
-              content."focus-workspace-previous" = _: {};
-            };
-
-            "Mod+1".focus-workspace = 1;
-            "Mod+2".focus-workspace = 2;
-            "Mod+3".focus-workspace = 3;
-            "Mod+4".focus-workspace = 4;
-            "Mod+5".focus-workspace = 5;
-            "Mod+6".focus-workspace = 6;
-            "Mod+7".focus-workspace = 7;
-            "Mod+8".focus-workspace = 8;
-            "Mod+9".focus-workspace = 9;
-
-            "Mod+Shift+1".move-column-to-workspace = 1;
-            "Mod+Shift+2".move-column-to-workspace = 2;
-            "Mod+Shift+3".move-column-to-workspace = 3;
-            "Mod+Shift+4".move-column-to-workspace = 4;
-            "Mod+Shift+5".move-column-to-workspace = 5;
-            "Mod+Shift+6".move-column-to-workspace = 6;
-            "Mod+Shift+7".move-column-to-workspace = 7;
-            "Mod+Shift+8".move-column-to-workspace = 8;
-            "Mod+Shift+9".move-column-to-workspace = 9;
-
-            "Mod+WheelScrollDown" = _: {
-              props = {
-                "cooldown-ms" = 150;
+              "Mod+Z" = _: {
+                props."hotkey-overlay-title" = "Search open windows";
+                content."spawn-sh" = noctaliaCall "launcher windows";
               };
-              content = {
-                "focus-workspace-down" = _: {};
+
+              "Mod+O" = _: {
+                props = {
+                  repeat = false;
+                };
+                content = {
+                  "toggle-overview" = _: {};
+                };
               };
+
+              "Mod+P".spawn-sh = noctaliaCall "sessionMenu toggle";
+
+              "Mod+Escape" = _: {
+                props."hotkey-overlay-title" = "Lock the screen";
+                content."spawn-sh" = noctaliaCall "lockScreen lock";
+              };
+              "Mod+I" = _: {
+                props."hotkey-overlay-title" = "Pick an emoji";
+                content."spawn-sh" = noctaliaCall "launcher emoji";
+              };
+
+              # Replaces niri's own overlay, which can neither scroll nor filter.
+              "Mod+Shift+Slash" = _: {
+                props = {
+                  repeat = false;
+                  "hotkey-overlay-title" = "Search these shortcuts";
+                };
+                content."spawn" = "${lib.getExe (shortcutsWindow binds)}";
+              };
+
+              "Mod+H".focus-column-left = _: {};
+              "Mod+L".focus-column-right = _: {};
+              "Mod+K".focus-window-up = _: {};
+              "Mod+J".focus-window-down = _: {};
+
+              "Mod+Left".focus-column-left = _: {};
+              "Mod+Right".focus-column-right = _: {};
+              "Mod+Up".focus-window-up = _: {};
+              "Mod+Down".focus-window-down = _: {};
+
+              "Mod+Shift+H".move-column-left = _: {};
+              "Mod+Shift+L".move-column-right = _: {};
+              "Mod+Shift+K".move-window-up = _: {};
+              "Mod+Shift+J".move-window-down = _: {};
+
+              "Mod+Ctrl+H".focus-monitor-left = _: {};
+              "Mod+Ctrl+L".focus-monitor-right = _: {};
+              "Mod+Ctrl+Shift+H".move-column-to-monitor-left = _: {};
+              "Mod+Ctrl+Shift+L".move-column-to-monitor-right = _: {};
+
+              "Mod+Comma" = _: {
+                props."hotkey-overlay-title" = "Pull the next window into this column";
+                content."consume-window-into-column" = _: {};
+              };
+              "Mod+Period" = _: {
+                props."hotkey-overlay-title" = "Push a window out of this column";
+                content."expel-window-from-column" = _: {};
+              };
+
+              "Mod+Tab" = _: {
+                props."hotkey-overlay-title" = "Back to the previous workspace";
+                content."focus-workspace-previous" = _: {};
+              };
+
+              "Mod+1".focus-workspace = 1;
+              "Mod+2".focus-workspace = 2;
+              "Mod+3".focus-workspace = 3;
+              "Mod+4".focus-workspace = 4;
+              "Mod+5".focus-workspace = 5;
+              "Mod+6".focus-workspace = 6;
+              "Mod+7".focus-workspace = 7;
+              "Mod+8".focus-workspace = 8;
+              "Mod+9".focus-workspace = 9;
+
+              "Mod+Shift+1".move-column-to-workspace = 1;
+              "Mod+Shift+2".move-column-to-workspace = 2;
+              "Mod+Shift+3".move-column-to-workspace = 3;
+              "Mod+Shift+4".move-column-to-workspace = 4;
+              "Mod+Shift+5".move-column-to-workspace = 5;
+              "Mod+Shift+6".move-column-to-workspace = 6;
+              "Mod+Shift+7".move-column-to-workspace = 7;
+              "Mod+Shift+8".move-column-to-workspace = 8;
+              "Mod+Shift+9".move-column-to-workspace = 9;
+
+              "Mod+WheelScrollDown" = _: {
+                props = {
+                  "cooldown-ms" = 150;
+                };
+                content = {
+                  "focus-workspace-down" = _: {};
+                };
+              };
+
+              "Mod+WheelScrollUp" = _: {
+                props = {
+                  "cooldown-ms" = 150;
+                };
+                content = {
+                  "focus-workspace-up" = _: {};
+                };
+              };
+
+              "Mod+WheelScrollRight".focus-column-right = _: {};
+              "Mod+WheelScrollLeft".focus-column-left = _: {};
+
+              "Mod+Shift+WheelScrollDown" = _: {
+                props = {
+                  "cooldown-ms" = 150;
+                };
+                content = {
+                  "move-column-to-workspace-down" = _: {};
+                };
+              };
+
+              "Mod+Shift+WheelScrollUp" = _: {
+                props = {
+                  "cooldown-ms" = 150;
+                };
+                content = {
+                  "move-column-to-workspace-up" = _: {};
+                };
+              };
+
+              "Mod+Shift+WheelScrollRight".move-column-right = _: {};
+              "Mod+Shift+WheelScrollLeft".move-column-left = _: {};
+
+              "XF86AudioRaiseVolume" = mediaKey "volume increase";
+              "XF86AudioLowerVolume" = mediaKey "volume decrease";
+              "XF86AudioMute" = mediaKey "volume muteOutput";
+              "XF86AudioMicMute" = mediaKey "volume muteInput";
+              "XF86AudioPlay" = mediaKey "media playPause";
+              "XF86AudioPause" = mediaKey "media playPause";
+              "XF86AudioNext" = mediaKey "media next";
+              "XF86AudioPrev" = mediaKey "media previous";
+
+              "Mod+Shift+E".quit = _: {};
+              "Ctrl+Alt+Delete".quit = _: {};
+              "Print".screenshot = _: {};
+              "Alt+Print".screenshot-window = _: {};
             };
-
-            "Mod+WheelScrollUp" = _: {
-              props = {
-                "cooldown-ms" = 150;
-              };
-              content = {
-                "focus-workspace-up" = _: {};
-              };
-            };
-
-            "Mod+WheelScrollRight".focus-column-right = _: {};
-            "Mod+WheelScrollLeft".focus-column-left = _: {};
-
-            "Mod+Shift+WheelScrollDown" = _: {
-              props = {
-                "cooldown-ms" = 150;
-              };
-              content = {
-                "move-column-to-workspace-down" = _: {};
-              };
-            };
-
-            "Mod+Shift+WheelScrollUp" = _: {
-              props = {
-                "cooldown-ms" = 150;
-              };
-              content = {
-                "move-column-to-workspace-up" = _: {};
-              };
-            };
-
-            "Mod+Shift+WheelScrollRight".move-column-right = _: {};
-            "Mod+Shift+WheelScrollLeft".move-column-left = _: {};
-
-            "XF86AudioRaiseVolume" = mediaKey "volume increase";
-            "XF86AudioLowerVolume" = mediaKey "volume decrease";
-            "XF86AudioMute" = mediaKey "volume muteOutput";
-            "XF86AudioMicMute" = mediaKey "volume muteInput";
-            "XF86AudioPlay" = mediaKey "media playPause";
-            "XF86AudioPause" = mediaKey "media playPause";
-            "XF86AudioNext" = mediaKey "media next";
-            "XF86AudioPrev" = mediaKey "media previous";
-
-            "Mod+Shift+E".quit = _: {};
-            "Ctrl+Alt+Delete".quit = _: {};
-            "Print".screenshot = _: {};
-            "Alt+Print".screenshot-window = _: {};
-          };
+        in
+          binds;
       };
     };
   };
