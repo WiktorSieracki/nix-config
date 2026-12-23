@@ -13,6 +13,10 @@ device in the bar (filled = online, ring = offline, moon = asleep), details in t
   `~/.config/noctalia/plugins/tailscale`.
 - **The status can lag.** `Online` is the control plane's view, and a phone that
   drops off the network without saying goodbye stays "online" for a while.
+  The desktop is the exception: while tailscale calls it offline, the plugin
+  pings it and believes the answer. After a resume its control connection can
+  be dead for minutes (see `../../tailscale/notes.md`), and the panel offered
+  Wake right after saying "The desktop is up".
 - `Relay` in `tailscale status --json` is a peer's *home region*, set even when
   idle. It only says "via relay" when the peer is `Active` with no `CurAddr`.
 - **Wake** needs the `wake-desktop` feature (laptop). The plugin looks the

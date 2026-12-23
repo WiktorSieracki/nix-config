@@ -92,6 +92,28 @@ function byPresence(a, b) {
   return (rank(a) - rank(b)) || a.name.toLowerCase().localeCompare(b.name.toLowerCase());
 }
 
+// Whether the control plane calls the desktop offline, which is worth checking
+// with the desktop itself.
+function desktopOffline(devices) {
+  return devices.some(d => !d.self && d.host === DESKTOP && !d.online);
+}
+
+// Online is the control plane's view. After a resume the desktop can lose that
+// connection for minutes while it answers everyone on the tailnet, so its own
+// answer wins.
+function withReach(devices, answers) {
+  if (!answers || !desktopOffline(devices))
+    return devices;
+  return devices.map(d => d.self || d.host !== DESKTOP ? d : Object.assign({}, d, {
+    online: true,
+    detail: "Online",
+    canSsh: true,
+    canWake: false,
+    canPowerOff: true,
+    canSleep: true
+  })).sort(byPresence);
+}
+
 // Tailscale can't tell a sleeping machine from a powered-off one, and for a
 // while still calls it online. So the plugin remembers that it put the desktop
 // to sleep: "" -> "requested" -> "asleep" -> "".

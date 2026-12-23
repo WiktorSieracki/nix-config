@@ -13,10 +13,14 @@ Item {
   property string backendState: "Starting"
   // As tailscale sees them; `devices` adds what only this plugin knows.
   property var tailnetDevices: []
-  readonly property var devices: Devices.withSleep(tailnetDevices, sleepState)
+  readonly property var devices: Devices.withSleep(Devices.withReach(tailnetDevices, desktopAnswers), sleepState)
   readonly property var onlineDevices: devices.filter(d => d.online)
   readonly property var asleepDevices: devices.filter(d => d.asleep)
   readonly property var offlineDevices: devices.filter(d => !d.online && !d.asleep)
+
+  // The desktop's own answer to a ping, asked for only while tailscale calls it
+  // offline or it is (falling) asleep. See Devices.withReach.
+  property bool desktopAnswers: false
 
   // wake-desktop is its own feature; the button only shows where it exists.
   property bool wakeAvailable: false
@@ -39,7 +43,7 @@ Item {
   function refresh() {
     if (!statusProcess.running)
       statusProcess.running = true;
-    if (sleepState !== "" && !reachProcess.running)
+    if ((sleepState !== "" || Devices.desktopOffline(tailnetDevices)) && !reachProcess.running)
       reachProcess.running = true;
   }
 
@@ -102,7 +106,7 @@ Item {
         // changed, so an open panel doesn't flicker on each poll.
         if (JSON.stringify(result.devices) !== JSON.stringify(root.tailnetDevices))
           root.tailnetDevices = result.devices;
-        if (!root.tailnetDevices.some(d => d.canPowerOff))
+        if (!root.devices.some(d => d.canPowerOff))
           root.shuttingDown = false;
         if (!batteryTimer.running)
           batteryTimer.start();
@@ -126,10 +130,13 @@ Item {
       id: wakeErr
     }
     onExited: exitCode => {
-      if (exitCode === 0)
+      if (exitCode === 0) {
+        // wake-desktop has just pinged it.
+        root.desktopAnswers = true;
         ToastService.showNotice("Devices", "The desktop is up", "power");
-      else
+      } else {
         ToastService.showError("Could not wake the desktop", wakeErr.text.trim(), "alert-circle");
+      }
       root.refresh();
     }
   }
@@ -180,13 +187,15 @@ Item {
     }
   }
 
-  // Asks the desktop itself, only while it is (falling) asleep: tailscale's
-  // Online flag lags. Fails only when all three pings are lost.
+  // Asks the desktop itself, only while it is (falling) asleep or offline
+  // according to tailscale, whose Online flag lags. Fails only when all three
+  // pings are lost.
   Process {
     id: reachProcess
     command: ["@ping@", "-c3", "-i0.4", "-W1", Devices.DESKTOP]
     onExited: exitCode => {
-      var next = Devices.nextSleepState(root.sleepState, exitCode === 0);
+      root.desktopAnswers = exitCode === 0;
+      var next = Devices.nextSleepState(root.sleepState, root.desktopAnswers);
       if (next !== root.sleepState)
         root.setSleepState(next);
     }
