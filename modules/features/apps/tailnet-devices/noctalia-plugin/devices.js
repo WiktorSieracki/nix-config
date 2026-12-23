@@ -1,0 +1,103 @@
+.pragma library
+
+// Pure logic of the devices plugin: `tailscale status --json` in, a sorted
+// list ready to draw out. Unit-tested in devices.test.mjs.
+
+// The only machine `wake-desktop` can power on (its tailnet name), and so the
+// only one that may be shut down from here: it can be brought back.
+var DESKTOP = "desktopnixos";
+
+function tailnetName(node) {
+  return (node.DNSName || "").split(".")[0];
+}
+
+function iconFor(os, name) {
+  if (/^(android|ios)$/i.test(os))
+    return "device-mobile";
+  if (/laptop|book/i.test(name))
+    return "device-laptop";
+  if (/vps|server/i.test(name))
+    return "server";
+  return "device-desktop";
+}
+
+function lastSeen(iso, now) {
+  var t = Date.parse(iso || "");
+  // Go's zero time (year 1) means "unknown".
+  if (!(t > 0))
+    return "Offline";
+  var min = Math.floor((now - t) / 60000);
+  if (min < 1)
+    return "Last seen just now";
+  if (min < 60)
+    return "Last seen " + min + " min ago";
+  var h = Math.floor(min / 60);
+  if (h < 24)
+    return "Last seen " + h + " h ago";
+  var d = Math.floor(h / 24);
+  return "Last seen " + d + (d === 1 ? " day ago" : " days ago");
+}
+
+function detailFor(node, self, now) {
+  if (self)
+    return "This device";
+  if (!node.Online)
+    return lastSeen(node.LastSeen, now);
+  // For an idle peer Relay is just its home region, not a path in use.
+  if (node.Active && node.CurAddr)
+    return "Direct connection";
+  if (node.Active && node.Relay)
+    return "Via relay (" + node.Relay.toUpperCase() + ")";
+  return "Online";
+}
+
+function toDevice(node, self, now) {
+  var host = tailnetName(node);
+  // Some Android devices report "localhost" as their HostName.
+  var name = node.HostName && node.HostName !== "localhost" ? node.HostName : host;
+  var os = node.OS || "";
+  // The daemon answered, so this machine is up even if the control plane
+  // connection (which Self.Online reflects) is down.
+  var online = self || !!node.Online;
+  return {
+    name: name,
+    host: host,
+    ip: (node.TailscaleIPs || []).filter(ip => ip.indexOf(":") < 0)[0] || "",
+    icon: iconFor(os, name),
+    self: self,
+    online: online,
+    detail: detailFor(node, self, now),
+    canSsh: !self && online && os === "linux",
+    canWake: !online && host === DESKTOP,
+    canPowerOff: !self && online && host === DESKTOP
+  };
+}
+
+// Three lines: capacity, status, current_now (all from the phone's sysfs).
+function parseBattery(text) {
+  var lines = text.trim().split("\n");
+  if (lines.length < 3 || !/^\d+$/.test(lines[0]))
+    return null;
+  var level = Number(lines[0]);
+  // The status alone lies: the A71 has said "Charging" while it was draining.
+  var charging = lines[1] === "Charging" && Number(lines[2]) > 0;
+  return {level: level, charging: charging, low: level <= 20 && !charging};
+}
+
+function batteryIcon(battery) {
+  if (battery.charging)
+    return "battery-charging";
+  var bars = Math.floor(battery.level / 25);
+  return bars === 0 ? "battery" : "battery-" + bars;
+}
+
+function parseStatus(text, now) {
+  var data = JSON.parse(text);
+  if (data.BackendState !== "Running")
+    return {state: data.BackendState || "Unknown", devices: []};
+  var peers = Object.values(data.Peer || {})
+    .filter(p => !/\.mullvad\.ts\.net\.?$/.test(p.DNSName || ""))
+    .map(p => toDevice(p, false, now));
+  peers.sort((a, b) => (b.online - a.online) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  return {state: "Running", devices: [toDevice(data.Self, true, now)].concat(peers)};
+}
