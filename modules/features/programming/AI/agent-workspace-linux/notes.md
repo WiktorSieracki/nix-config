@@ -62,3 +62,13 @@ workspace, and a rule that never steals focus also never shows anything). Now:
 - Pause writes `$XDG_RUNTIME_DIR/agent-workspace-linux/mcp-control.json`, the
   same file the viewer's buttons write. While it says `paused`, the daemon
   refuses mutating MCP calls.
+
+## 2026-12-24 — 0.8.0: AT-SPI path, empty workspaces stop themselves
+
+- 0.7.0 added `workspace_ui_*` (AT-SPI on a bus private to the workspace). It
+  looks for the registry's service file under `/usr/share` and, when it is
+  missing, starts without accessibility and says nothing. `postPatch` points it
+  at `at-spi2-core` in the store.
+- Since 0.6.6 a workspace in which nothing has run for 30 minutes stops, so the
+  bar capsule can disappear by itself. `AGENT_WORKSPACE_EMPTY_TIMEOUT_SECONDS=0`
+  turns that off.

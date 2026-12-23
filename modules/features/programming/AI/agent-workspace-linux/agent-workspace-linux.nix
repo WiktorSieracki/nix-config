@@ -11,8 +11,8 @@
     pkgs.fetchFromGitHub {
       owner = "agent-sh";
       repo = "agent-workspace-linux";
-      rev = "v0.6.4";
-      hash = "sha256-pJdjk9YzXPMG4JLqHUMc/0Qg+eN97+6GMkuHXz26H8g=";
+      rev = "v0.8.0";
+      hash = "sha256-LwjtkP8fSIUa0yb4YKAonDnIRRWkiTqFQRHqHH9OpJc=";
     };
 
   package = pkgs: let
@@ -49,9 +49,17 @@
   in
     pkgs.rustPlatform.buildRustPackage {
       pname = "agent-workspace-linux";
-      version = "0.6.4";
+      version = "0.8.0";
       src = src pkgs;
-      cargoHash = "sha256-BgPwv6jM0p8qwg6QJ+V5oHATOPB4QRc1nGgAPHusrTw=";
+      cargoHash = "sha256-fjt65r9q4sERfjWY38WbROg6bYeHJlRgYkTCwz+0BHk=";
+
+      # The workspace's private AT-SPI bus (the workspace_ui_* tools) starts the
+      # registry from a hardcoded FHS path, and is silently skipped without it.
+      postPatch = ''
+        substituteInPlace src/session/private.rs \
+          --replace-fail /usr/share/dbus-1/accessibility-services \
+            ${pkgs.at-spi2-core}/share/dbus-1/accessibility-services
+      '';
 
       # The suite starts real Xvfb/Wayland sessions and session buses, which
       # the build sandbox does not have; the feature test covers the binary.
@@ -217,7 +225,7 @@ in {
       run ${pkgs.coreutils}/bin/mv "$tmp" "$f"
     '';
 
-    # 82 MCP tools; the skill keeps them out of context and routes the agent
+    # 97 MCP tools; the skill keeps them out of context and routes the agent
     # through orient → start → observe → act → stop.
     home.file = agentSkillsLib.links {
       agent-workspace-linux = src pkgs + "/skills/agent-workspace-linux";
@@ -282,6 +290,8 @@ in {
         # The panel's own preview frames must not count as the agent acting.
         frame = machine.succeed(bar("frame default")).strip()
         machine.succeed(f"test -s {frame}")
+        # The workspace's own accessibility bus came up (patched registry path).
+        machine.succeed(f"test -s $(dirname {frame})/atspi-address")
         machine.succeed(bar("status") + " | jq -e '.workspaces[0].last.kind == \"key\"'")
         machine.succeed(bar("mode paused"))
         machine.succeed(bar("status") + " | jq -e '.mode == \"paused\"'")
@@ -310,7 +320,7 @@ in {
             f"| su - tester -c 'timeout 30 {cmd} mcp' > /tmp/mcp.out"
         )
         tools = machine.succeed("jq -r 'select(.id == 2) | .result.tools[].name' /tmp/mcp.out").split()
-        for tool in ["workspace_start", "workspace_click", "workspace_type_text", "workspace_screenshot", "workspace_stop"]:
+        for tool in ["workspace_start", "workspace_click", "workspace_type_text", "workspace_screenshot", "workspace_ui_tree", "workspace_stop"]:
             assert tool in tools, f"tool {tool} missing: {tools}"
       '';
   };
