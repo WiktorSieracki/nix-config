@@ -26,12 +26,13 @@
   # nixpkgs trails upstream's stable tags, so the version is pinned here: only
   # `src` and the pnpm dependency hash change, the rest of nixpkgs' recipe is
   # reused as-is. The resource-monitor sidecar inherits `src` from this
-  # derivation and keeps nixpkgs' `cargoHash`, which stays valid only while
-  # `native/resource-monitor/Cargo.lock` is unchanged. Drop the pin once
-  # nixpkgs catches up (notes.md, "Updating").
-  version = "0.1.11";
-  srcHash = "sha256-oI8gyTWFgtTmVK+0cVQaEcfO8EzxUUOW5s8JFG/z/U8=";
-  pnpmDepsHash = "sha256-bq+hxFjUgRk0NYaMkz7rtpyQtQ3ora5J2efi9fiRk9k=";
+  # derivation; its vendored crates are pinned by `resourceMonitorCargoHash`,
+  # which changes only when `native/resource-monitor/Cargo.lock` does. Drop
+  # the pin once nixpkgs catches up (notes.md, "Updating").
+  version = "0.1.17";
+  srcHash = "sha256-S9Rq49GulW3bryT66IfT1wvAtw5zswnT8JvfPwgxazM=";
+  pnpmDepsHash = "sha256-uZe2r1Y2Lu5N4tuNE9YI656ci/+FU+k4+kWZfKakBwg=";
+  resourceMonitorCargoHash = "sha256-QartZALjE2BxgfKcV3CJjtG6oSNE/Vcbz2ESx1UrRbk=";
 
   # Electron on Linux keeps the app's safeStorage key in the keyring under the
   # `productName` of the app's package.json, and upstream renames it with every
@@ -73,9 +74,15 @@
         tag = "v${version}";
         hash = srcHash;
       };
+      # pnpm < 12.20 misses the lockfile's undici catalog override in a frozen
+      # install (ERR_PNPM_OUTDATED_LOCKFILE); nixpkgs master pins it the same way.
+      prePnpmInstall = ''
+        substituteInPlace apps/server/package.json \
+          --replace-fail '"undici": "catalog:"' '"undici": "8.12.4"'
+      '';
       pnpmDeps = pkgs.fetchPnpmDeps {
-        inherit (finalAttrs) pname version src pnpmWorkspaces;
-        pnpm = pkgs.pnpm_11;
+        inherit (finalAttrs) pname version src pnpmWorkspaces prePnpmInstall;
+        pnpm = pkgs.pnpm_12;
         fetcherVersion = 4;
         hash = pnpmDepsHash;
       };
@@ -95,21 +102,32 @@
           ./server-browser-extension-windows.patch
           ./open-local-editor.patch
         ];
-      nativeBuildInputs = old.nativeBuildInputs ++ [pkgs.patchelf pkgs.jq];
+      # Upstream moved to pnpm 12 (`packageManager`); nixpkgs' recipe still
+      # builds with pnpm 11, which must match the pnpm the deps were fetched with.
+      nativeBuildInputs =
+        map (p:
+          if (p.pname or null) == "pnpm"
+          then pkgs.pnpm_12
+          else p)
+        old.nativeBuildInputs
+        ++ [pkgs.patchelf pkgs.jq];
       # The server's browser streams every tab it hosts (all agent tabs) to the
       # client as JPEG frames. The client never asks for a quality, so the
       # server's default of 70 — 50 while scrolling — is what you see: soft text
       # and ringing around edges (upstream #16578, closed without a setting).
       # Recordings already use 90. Raise both; the stream runs over loopback or
       # the tailnet, where the extra bytes don't matter. See notes.md.
-      postPatch =
-        (old.postPatch or "")
-        + ''
-          substituteInPlace apps/server/src/preview/ServerBrowserStream.ts \
-            --replace-fail 'const DEFAULT_QUALITY = 70;' 'const DEFAULT_QUALITY = ${toString streamQuality};'
-          substituteInPlace apps/server/src/preview/ServerBrowser.ts \
-            --replace-fail 'const SCREENCAST_MOTION_QUALITY = 50;' 'const SCREENCAST_MOTION_QUALITY = ${toString streamMotionQuality};'
-        '';
+      #
+      # nixpkgs' own `postPatch` is replaced, not extended: its vite-host and
+      # SPDX-copy steps target 0.0.44 and fail on 0.1.17, where upstream already
+      # binds 127.0.0.1 and checks the SPDX templates in (nixpkgs master dropped
+      # them too).
+      postPatch = ''
+        substituteInPlace apps/server/src/preview/ServerBrowserStream.ts \
+          --replace-fail 'const DEFAULT_QUALITY = 70;' 'const DEFAULT_QUALITY = ${toString streamQuality};'
+        substituteInPlace apps/server/src/preview/ServerBrowser.ts \
+          --replace-fail 'const SCREENCAST_MOTION_QUALITY = 50;' 'const SCREENCAST_MOTION_QUALITY = ${toString streamMotionQuality};'
+      '';
       postFixup =
         (old.postFixup or "")
         + ''
@@ -125,6 +143,16 @@
   t3codeFor = pkgs:
     pkgs.t3code.override {
       t3code-unwrapped = t3codeUnwrappedFor pkgs;
+      # nixpkgs' recipe reads `args.cargoHash`, so an `overrideAttrs` on the
+      # hash alone is ignored; the vendor derivation itself is replaced.
+      t3code-resource-monitor = pkgs.t3code.resourceMonitor.overrideAttrs (finalAttrs: _: {
+        inherit version;
+        inherit (t3codeUnwrappedFor pkgs) src;
+        cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
+          inherit (finalAttrs) pname version src sourceRoot;
+          hash = resourceMonitorCargoHash;
+        };
+      });
       enableClaude = true;
       claude-code = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.claude-code;
       enableCodex = false;
@@ -522,20 +550,21 @@ in {
       # Agent tabs reach the human as the server's JPEG stream; the patched
       # quality must survive into the bundled server (see `streamQuality`).
       # `--replace-fail` guards the source side; this guards the bundler.
+      # Since 0.1.17 the bundle is minified and the constants are inlined at
+      # their call sites, so the assertions match those instead of the names.
       dist = machine.succeed(
           "dirname $(dirname $(readlink -f /etc/profiles/per-user/tester/bin/t3))"
       ).strip() + "/libexec/t3code/apps/server/dist"
-      machine.succeed(f"grep -q 'DEFAULT_QUALITY = ${toString streamQuality};' {dist}/*.mjs")
-      machine.succeed(
-          f"grep -q 'SCREENCAST_MOTION_QUALITY = ${toString streamMotionQuality};' {dist}/*.mjs"
-      )
+      machine.succeed(f"grep -qE 'intParam\\([a-zA-Z_$]+,.quality.,${toString streamQuality},100\\)' {dist}/*.mjs")
+      machine.succeed(f"grep -qE 'Math\\.min\\([a-z]+,${toString streamMotionQuality}\\)' {dist}/*.mjs")
 
       # The server browser is a full Chrome, run headed on the unit's own
       # display (see `browserDisplay`). The patch must survive into the bundle,
       # and the unit must hand the server both the browser and the display.
       machine.succeed(f"grep -q 'T3CODE_SERVER_BROWSER_EXECUTABLE' {dist}/*.mjs")
       # Bitwarden's popup is reachable only as a tab of its own page.
-      machine.succeed(f"grep -q '\"chrome-extension:\"' {dist}/*.mjs")
+      # The minified bundle may quote it with backticks instead of double quotes.
+      machine.succeed(f"grep -qE '[\"`]chrome-extension:[\"`]' {dist}/*.mjs")
       # ...and so are the windows it opens, such as the passkey prompt.
       machine.succeed(f"grep -q 'Browser.getWindowForTarget' {dist}/*.mjs")
       machine.succeed(

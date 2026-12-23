@@ -1,8 +1,8 @@
 diff --git a/apps/server/src/preview/ServerBrowserContexts.ts b/apps/server/src/preview/ServerBrowserContexts.ts
-index 670ca75e..99f88d6d 100644
+index 1098ecc7..6d5e0af1 100644
 --- a/apps/server/src/preview/ServerBrowserContexts.ts
 +++ b/apps/server/src/preview/ServerBrowserContexts.ts
-@@ -133,6 +133,18 @@ export const presentAsChrome = async (
+@@ -135,6 +135,18 @@ export const presentAsChrome = async (
    if (identity) await cdp.send("Emulation.setUserAgentOverride", identity);
  };
  
@@ -21,8 +21,8 @@ index 670ca75e..99f88d6d 100644
  export class ServerBrowserContexts {
    private readonly options: Options;
    private readonly contexts = new Map<string, Promise<BrowserContext>>();
-@@ -146,22 +158,48 @@ export class ServerBrowserContexts {
-     this.options = options;
+@@ -156,22 +168,48 @@ export class ServerBrowserContexts {
+     return this.options.fs ?? NodeFSP;
    }
  
 +  /**
@@ -75,7 +75,7 @@ index 670ca75e..99f88d6d 100644
        // Only an explicit operator opt-out disables sandboxing. Launch errors never do.
        chromiumSandbox: !sandboxDisabled(env),
      };
-@@ -245,7 +283,10 @@ export class ServerBrowserContexts {
+@@ -258,7 +296,10 @@ export class ServerBrowserContexts {
            if (this.contexts.get(key) === pending) this.contexts.delete(key);
            this.options.onContextClose?.(context);
          });
@@ -88,10 +88,10 @@ index 670ca75e..99f88d6d 100644
            await context.close().catch(constVoid);
            throw new Error("The preview browser is closed.");
 diff --git a/packages/shared/src/preview.ts b/packages/shared/src/preview.ts
-index d47ad4b3..e41adb61 100644
+index 2b3a9080..096c8a39 100644
 --- a/packages/shared/src/preview.ts
 +++ b/packages/shared/src/preview.ts
-@@ -112,6 +112,13 @@ function fillSearchUrlTemplate(template: string, query: string): string {
+@@ -118,6 +118,13 @@ function fillSearchUrlTemplate(template: string, query: string): string {
    return template.replaceAll("%s", encodeURIComponent(query));
  }
  
@@ -105,16 +105,16 @@ index d47ad4b3..e41adb61 100644
  /**
   * Whether a custom search URL is an http(s) URL with `%s` where the query goes.
   * `%s` in the host or credentials is rejected: the query would never reach a
-@@ -161,7 +168,7 @@ export function resolveAddressBarInput(
+@@ -180,7 +187,7 @@ export function resolveAddressBarInput(
        protocol !== undefined &&
        (KNOWN_NON_WEB_SCHEMES.has(protocol) || !BARE_HOST_PORT_PATTERN.test(trimmed))
      ) {
--      if (protocol !== "http:" && protocol !== "https:") {
-+      if (!PAGE_PROTOCOLS.has(protocol)) {
+-      if (protocol === "http:" || protocol === "https:") return normalizePreviewUrl(trimmed);
++      if (PAGE_PROTOCOLS.has(protocol)) return normalizePreviewUrl(trimmed);
+       if (KNOWN_NON_WEB_SCHEMES.has(protocol)) {
          throw new PreviewUrlNormalizationError({
            inputLength: rawInput.length,
-           reason: "unsupported-protocol",
-@@ -209,7 +216,7 @@ export function normalizePreviewUrl(rawUrl: string): string {
+@@ -233,7 +240,7 @@ export function normalizePreviewUrl(rawUrl: string): string {
        cause,
      });
    }

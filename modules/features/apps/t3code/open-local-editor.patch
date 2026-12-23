@@ -1,8 +1,8 @@
 diff --git a/apps/web/src/components/chat/OpenInPicker.tsx b/apps/web/src/components/chat/OpenInPicker.tsx
-index 711f1e4c..612d63bb 100644
+index 42841a22..606edf78 100644
 --- a/apps/web/src/components/chat/OpenInPicker.tsx
 +++ b/apps/web/src/components/chat/OpenInPicker.tsx
-@@ -346,7 +346,7 @@ export const OpenInPicker = memo(function OpenInPicker({
+@@ -209,7 +209,7 @@ export const OpenInPicker = memo(function OpenInPicker({
                )}
              </MenuItem>
            ))}
@@ -10,12 +10,12 @@ index 711f1e4c..612d63bb 100644
 +          {remote.mode === "remote-links" && remote.host.kind !== "this-machine" && !remoteHintSeen && (
              <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
                {environmentLabel !== null
-                 ? gt("Opens over SSH. Needs your key on {environment}", {
+                 ? gt`Opens over SSH. Needs your key on ${{ environment: environmentLabel }}`
 diff --git a/apps/web/src/remoteOpen.ts b/apps/web/src/remoteOpen.ts
-index a62b2036..8ecb01cb 100644
+index da76b2b5..a967c690 100644
 --- a/apps/web/src/remoteOpen.ts
 +++ b/apps/web/src/remoteOpen.ts
-@@ -18,7 +18,7 @@ import { environmentPresentations } from "~/state/presentation";
+@@ -22,7 +22,7 @@ import { environmentPresentations } from "~/state/presentation";
  import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
  
  export interface RemoteOpenHost {
@@ -24,47 +24,44 @@ index a62b2036..8ecb01cb 100644
    readonly host: string;
    readonly username?: string;
  }
-@@ -53,6 +53,8 @@ function parseHostname(url: string): string | null {
+@@ -64,6 +64,15 @@ function firstSshTarget(routes: ReadonlyArray<ConnectionRoute>) {
+   return null;
+ }
+ 
++/** The paired address of a bearer (saved) route, preferred route first. */
++function firstPairedHttpBaseUrl(routes: ReadonlyArray<ConnectionRoute>) {
++  for (const route of routes) {
++    const profile = Option.getOrNull(route.profile);
++    if (profile?._tag === "BearerConnectionProfile") return profile.httpBaseUrl;
++  }
++  return null;
++}
++
  export function resolveRemoteOpenState(input: {
    readonly target: ConnectionTarget | null;
-   readonly sshTarget: { readonly alias: string; readonly username: string | null } | null;
-+  /** The paired address of a bearer (saved) environment; null elsewhere. */
-+  readonly pairedHttpBaseUrl?: string | null;
-   readonly remoteOpenTargets: ReadonlyArray<RemoteOpenTarget> | undefined;
-   readonly isDesktopRenderer: boolean;
-   readonly hostEnvironmentId: string | null;
-@@ -72,6 +74,15 @@ export function resolveRemoteOpenState(input: {
+   /** The environment's saved routes, preferred route first. */
+@@ -87,6 +96,16 @@ export function resolveRemoteOpenState(input: {
      }
    } else if (isDesktopLocalConnectionTarget(target)) {
      return LOCAL_EXEC;
-+  } else if (input.isDesktopRenderer && input.pairedHttpBaseUrl != null) {
++  } else if (input.isDesktopRenderer) {
 +    // A saved environment paired on loopback is a server on this machine that
 +    // the app did not spawn (a service). Its editor launch would run in the
 +    // service, away from the session's display, so the app opens the local
 +    // editor itself through its plain `<scheme>://file/<path>` link.
-+    const hostname = parseHostname(input.pairedHttpBaseUrl);
++    const paired = firstPairedHttpBaseUrl(input.routes);
++    const hostname = paired === null ? null : parseHostname(paired);
 +    if (hostname !== null && isLoopbackHostname(hostname)) {
 +      return { mode: "remote-links", host: { kind: "this-machine", host: hostname } };
 +    }
    }
  
-   if (input.sshTarget !== null && input.sshTarget.alias.length > 0) {
-@@ -121,6 +132,10 @@ const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
-         target: entry.target,
-         sshTarget:
-           profile !== null && profile._tag === "SshConnectionProfile" ? profile.target : null,
-+        pairedHttpBaseUrl:
-+          profile !== null && profile._tag === "BearerConnectionProfile"
-+            ? profile.httpBaseUrl
-+            : null,
-         remoteOpenTargets: presentation?.serverConfig?.remoteOpenTargets,
-         isDesktopRenderer: window.desktopBridge !== undefined,
-         hostEnvironmentId: get(hostEnvironmentIdAtom),
+   const sshTarget = firstSshTarget(input.routes);
 diff --git a/packages/contracts/src/editor.ts b/packages/contracts/src/editor.ts
-index 14600749..5e2af996 100644
+index 8e9ad4f4..16db8672 100644
 --- a/packages/contracts/src/editor.ts
 +++ b/packages/contracts/src/editor.ts
-@@ -196,13 +196,38 @@ export const isLocalEditorFileUrl = (url: URL): boolean =>
+@@ -198,13 +198,38 @@ export const isLocalEditorFileUrl = (url: URL): boolean =>
    url.password.length === 0 &&
    url.pathname.length > 1;
  
