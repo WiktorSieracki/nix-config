@@ -2,6 +2,7 @@
   "system": [
     "niri",
     "desktop",
+    "sddm-theme",
     "fonts",
     "nix",
     "zram",
