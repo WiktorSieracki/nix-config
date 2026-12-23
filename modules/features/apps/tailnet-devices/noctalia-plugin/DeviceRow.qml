@@ -11,12 +11,14 @@ Rectangle {
   property bool wakeAvailable: false
   property bool waking: false
 
+  property bool sleepPending: false
   property bool shuttingDown: false
   // First click arms the shutdown, the second one confirms it.
   property bool shutDownArmed: false
   property var battery: null
 
   signal wakeRequested
+  signal sleepRequested
   signal shutDownRequested
   signal menuRequested(real x, real y)
 
@@ -83,6 +85,16 @@ Rectangle {
       onClicked: root.wakeRequested()
     }
 
+    // One click, unlike the shutdown: nothing is lost and Wake undoes it.
+    NIconButton {
+      visible: root.modelData.canSleep && root.wakeAvailable && !root.shuttingDown
+      enabled: !root.sleepPending
+      icon: "moon"
+      baseSize: Style.baseWidgetSize * 0.8
+      tooltipText: "Sleep"
+      onClicked: root.sleepRequested()
+    }
+
     // Only where the desktop can also be woken again.
     NButton {
       visible: root.modelData.canPowerOff && root.wakeAvailable
@@ -116,6 +128,7 @@ Rectangle {
     StatusDot {
       implicitWidth: 10
       online: root.modelData.online
+      asleep: root.modelData.asleep
     }
   }
 }

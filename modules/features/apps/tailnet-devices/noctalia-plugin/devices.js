@@ -4,8 +4,20 @@
 // list ready to draw out. Unit-tested in devices.test.mjs.
 
 // The only machine `wake-desktop` can power on (its tailnet name), and so the
-// only one that may be shut down from here: it can be brought back.
+// only one that may be shut down or put to sleep from here: it can be brought
+// back.
 var DESKTOP = "desktopnixos";
+
+// Run on the desktop over ssh (through sh: the login shell is fish). Exits with
+// SLEEP_BLOCKED and the list of inhibitors when something, like T3 Code with
+// agents at work, blocks sleep; the scheduled suspend could only fail unseen.
+// Scheduled a moment ahead, so ssh returns before the network goes.
+var SLEEP_BLOCKED = 75;
+var SLEEP_COMMAND = "sh -c '"
+  + "if busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager BlockInhibited"
+  + " | grep -qE \"[\\\":]sleep[\\\":]\"; then"
+  + " systemd-inhibit --list --json=short; exit " + SLEEP_BLOCKED + "; fi;"
+  + " sudo -n systemd-run --on-active=1 --timer-property=AccuracySec=100ms systemctl suspend'";
 
 function tailnetName(node) {
   return (node.DNSName || "").split(".")[0];
@@ -66,11 +78,55 @@ function toDevice(node, self, now) {
     icon: iconFor(os, name),
     self: self,
     online: online,
+    asleep: false,
     detail: detailFor(node, self, now),
     canSsh: !self && online && os === "linux",
     canWake: !online && host === DESKTOP,
-    canPowerOff: !self && online && host === DESKTOP
+    canPowerOff: !self && online && host === DESKTOP,
+    canSleep: !self && online && host === DESKTOP
   };
+}
+
+function byPresence(a, b) {
+  var rank = d => d.self ? 0 : d.online ? 1 : d.asleep ? 2 : 3;
+  return (rank(a) - rank(b)) || a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+}
+
+// Tailscale can't tell a sleeping machine from a powered-off one, and for a
+// while still calls it online. So the plugin remembers that it put the desktop
+// to sleep: "" -> "requested" -> "asleep" -> "".
+function nextSleepState(state, answers) {
+  if (state === "requested" && !answers)
+    return "asleep";
+  if (state === "asleep" && answers)
+    return "";
+  return state;
+}
+
+function withSleep(devices, state) {
+  if (!state)
+    return devices;
+  var asleep = state === "asleep";
+  return devices.map(d => d.self || d.host !== DESKTOP ? d : Object.assign({}, d, {
+    asleep: asleep,
+    online: !asleep && d.online,
+    detail: asleep ? "Asleep" : "Falling asleep…",
+    canSsh: false,
+    canWake: asleep,
+    canPowerOff: false,
+    canSleep: false
+  })).sort(byPresence);
+}
+
+// `systemd-inhibit --list --json=short` in, who blocks sleep and why out.
+function sleepBlockers(text) {
+  var blockers = [];
+  try {
+    blockers = JSON.parse(text)
+      .filter(i => i.mode.indexOf("block") === 0 && i.what.split(":").indexOf("sleep") >= 0)
+      .map(i => i.who + ": " + i.why);
+  } catch (e) {}
+  return blockers.join("\n") || "Something on it is blocking sleep";
 }
 
 // Three lines: capacity, status, current_now (all from the phone's sysfs).
@@ -97,7 +153,7 @@ function parseStatus(text, now) {
     return {state: data.BackendState || "Unknown", devices: []};
   var peers = Object.values(data.Peer || {})
     .filter(p => !/\.mullvad\.ts\.net\.?$/.test(p.DNSName || ""))
-    .map(p => toDevice(p, false, now));
-  peers.sort((a, b) => (b.online - a.online) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+    .map(p => toDevice(p, false, now))
+    .sort(byPresence);
   return {state: "Running", devices: [toDevice(data.Self, true, now)].concat(peers)};
 }

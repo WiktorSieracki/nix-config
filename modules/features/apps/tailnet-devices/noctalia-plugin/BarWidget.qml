@@ -43,6 +43,7 @@ Item {
         StatusDot {
           required property var modelData
           online: modelData.online
+          asleep: modelData.asleep
         }
       }
     }
@@ -55,8 +56,9 @@ Item {
     cursorShape: Qt.PointingHandCursor
     onClicked: root.pluginApi?.openPanel(root.screen, root)
     onEntered: {
-      var off = (root.main?.offlineDevices ?? []).map(d => d.name);
-      var text = !root.running ? "Tailscale is not connected" : off.length ? "Offline: " + off.join(", ") : "All devices online";
+      var names = (label, devices) => devices?.length ? [label + ": " + devices.map(d => d.name).join(", ")] : [];
+      var away = names("Asleep", root.main?.asleepDevices).concat(names("Offline", root.main?.offlineDevices));
+      var text = !root.running ? "Tailscale is not connected" : away.join("\n") || "All devices online";
       TooltipService.show(root, text, BarService.getTooltipDirection(root.screen?.name));
     }
     onExited: TooltipService.hide()

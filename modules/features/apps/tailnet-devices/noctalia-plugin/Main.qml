@@ -11,9 +11,12 @@ Item {
 
   // Tailscale's BackendState, or "Unavailable" when the daemon can't be asked.
   property string backendState: "Starting"
-  property var devices: []
+  // As tailscale sees them; `devices` adds what only this plugin knows.
+  property var tailnetDevices: []
+  readonly property var devices: Devices.withSleep(tailnetDevices, sleepState)
   readonly property var onlineDevices: devices.filter(d => d.online)
-  readonly property var offlineDevices: devices.filter(d => !d.online)
+  readonly property var asleepDevices: devices.filter(d => d.asleep)
+  readonly property var offlineDevices: devices.filter(d => !d.online && !d.asleep)
 
   // wake-desktop is its own feature; the button only shows where it exists.
   property bool wakeAvailable: false
@@ -21,6 +24,12 @@ Item {
 
   // Set from the shutdown request until the desktop drops off the tailnet.
   property bool shuttingDown: false
+
+  // See Devices.nextSleepState. "asleep" is kept in the plugin's settings, so
+  // the moon survives a restart of noctalia.
+  property bool fallingAsleep: false
+  readonly property bool sleepPending: sleepProcess.running
+  readonly property string sleepState: (pluginApi?.pluginSettings?.desktopAsleep ?? false) ? "asleep" : fallingAsleep ? "requested" : ""
 
   // { tailnet name: {level, charging, low} }. Only the A71 is readable: it runs
   // sshd in Termux (see the wake-on-lan notes).
@@ -30,6 +39,8 @@ Item {
   function refresh() {
     if (!statusProcess.running)
       statusProcess.running = true;
+    if (sleepState !== "" && !reachProcess.running)
+      reachProcess.running = true;
   }
 
   function wake() {
@@ -43,6 +54,22 @@ Item {
     root.shuttingDown = true;
     shutdownTimeout.restart();
     powerOffProcess.running = true;
+  }
+
+  function sleep() {
+    if (!sleepProcess.running && sleepState === "")
+      sleepProcess.running = true;
+  }
+
+  function setSleepState(state) {
+    root.fallingAsleep = state === "requested";
+    var asleep = state === "asleep";
+    if ((pluginApi.pluginSettings.desktopAsleep ?? false) !== asleep) {
+      pluginApi.pluginSettings.desktopAsleep = asleep;
+      pluginApi.saveSettings();
+    }
+    if (state !== "requested")
+      sleepTimeout.stop();
   }
 
   function refreshBattery() {
@@ -73,15 +100,15 @@ Item {
         root.backendState = result.state;
         // Reassigning rebuilds every row in the panel; skip it when nothing
         // changed, so an open panel doesn't flicker on each poll.
-        if (JSON.stringify(result.devices) !== JSON.stringify(root.devices))
-          root.devices = result.devices;
-        if (!root.devices.some(d => d.canPowerOff))
+        if (JSON.stringify(result.devices) !== JSON.stringify(root.tailnetDevices))
+          root.tailnetDevices = result.devices;
+        if (!root.tailnetDevices.some(d => d.canPowerOff))
           root.shuttingDown = false;
         if (!batteryTimer.running)
           batteryTimer.start();
       } catch (e) {
         root.backendState = "Unavailable";
-        root.devices = [];
+        root.tailnetDevices = [];
       }
     }
   }
@@ -129,6 +156,48 @@ Item {
       if (root.shuttingDown)
         ToastService.showError("Devices", "The desktop is still up 3 minutes after the shutdown request", "alert-circle");
       root.shuttingDown = false;
+    }
+  }
+
+  Process {
+    id: sleepProcess
+    command: ["@ssh@", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", Devices.DESKTOP, Devices.SLEEP_COMMAND]
+    stdout: StdioCollector {
+      id: sleepOut
+    }
+    stderr: StdioCollector {
+      id: sleepErr
+    }
+    onExited: exitCode => {
+      if (exitCode === 0) {
+        root.setSleepState("requested");
+        sleepTimeout.restart();
+      } else if (exitCode === Devices.SLEEP_BLOCKED) {
+        ToastService.showWarning("The desktop can't sleep now", Devices.sleepBlockers(sleepOut.text), "moon-off");
+      } else {
+        ToastService.showError("Could not put the desktop to sleep", sleepErr.text.trim(), "alert-circle");
+      }
+    }
+  }
+
+  // Asks the desktop itself, only while it is (falling) asleep: tailscale's
+  // Online flag lags. Fails only when all three pings are lost.
+  Process {
+    id: reachProcess
+    command: ["@ping@", "-c3", "-i0.4", "-W1", Devices.DESKTOP]
+    onExited: exitCode => {
+      var next = Devices.nextSleepState(root.sleepState, exitCode === 0);
+      if (next !== root.sleepState)
+        root.setSleepState(next);
+    }
+  }
+
+  Timer {
+    id: sleepTimeout
+    interval: 90000
+    onTriggered: {
+      ToastService.showError("Devices", "The desktop is still awake 90 seconds after the sleep request", "alert-circle");
+      root.setSleepState("");
     }
   }
 
