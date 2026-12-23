@@ -74,8 +74,10 @@ show() { # <window id>
   sed -i "/^$id\$/d" "$order"
 }
 
+# With several windows of one app: the focused one, else the oldest.
 find_app() { # <app-id regex>
-  windows | jq --arg a "$1" 'map(select(.app_id // "" | test($a; "i"))) | first.id // empty'
+  windows | jq --arg a "$1" '
+    map(select(.app_id // "" | test($a; "i"))) | sort_by((.is_focused | not), .id) | first.id // empty'
 }
 
 case "${1:-}" in

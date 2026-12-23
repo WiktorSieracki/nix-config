@@ -33,6 +33,14 @@ in {
     };
   };
 
+  # A floating popup, like the terminal it shares the show/hide behaviour with.
+  flake.niriWindowRules.spotify = _: {
+    matches = [{app-id = "(?i)^spotify$";}];
+    open-floating = true;
+    default-column-width.proportion = 0.7;
+    default-window-height.proportion = 0.8;
+  };
+
   flake.modules.homeManager.spotify = {pkgs, ...}: {
     imports = [inputs.spicetify-nix.homeManagerModules.default];
 

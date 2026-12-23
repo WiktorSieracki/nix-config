@@ -1,11 +1,11 @@
-{
+{self, ...}: {
   flake.niriBinds.nautilus = {
     pkgs,
     lib,
   }: {
     "Mod+E" = _: {
-      props."hotkey-overlay-title" = "Open file manager: Nautilus";
-      content."spawn" = "${lib.getExe pkgs.nautilus}";
+      props."hotkey-overlay-title" = "Show/hide the file manager: Nautilus";
+      content."spawn" = ["${lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.scratchpad}" "toggle" "^org.gnome.Nautilus$" "${lib.getExe pkgs.nautilus}"];
     };
   };
 
