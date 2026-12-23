@@ -223,22 +223,12 @@
             ];
 
             right = [
+              # Tailscale devices online/offline. The plugin ships with the
+              # `tailnet-devices` feature; empty slot elsewhere.
               {
-                id = "plugin:tailscale";
+                id = "plugin:tailnet-devices";
                 defaultSettings = {
                   refreshInterval = 5000;
-                  pingCount = 5;
-                  sshUsername = "";
-                  taildropDownloadDir = "~/Downloads";
-                  taildropReceiveMode = "operator";
-                  terminalCommand = "";
-                  defaultPeerAction = "copy-ip";
-                  compactMode = false;
-                  hideDisconnected = false;
-                  hideMullvadExitNodes = true;
-                  showIpAddress = true;
-                  showPeerCount = true;
-                  taildropEnabled = true;
                 };
               }
               {

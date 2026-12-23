@@ -1,0 +1,24 @@
+{
+  "id": "tailnet-devices",
+  "name": "Devices",
+  "version": "1.1.0",
+  "minNoctaliaVersion": "4.0.0",
+  "author": "Wiktor Sieracki",
+  "license": "MIT",
+  "repository": "https://github.com/WiktorSieracki/nix-config",
+  "description": "Which of my Tailscale devices are online, with power and battery.",
+  "tags": ["Bar", "Panel", "Network"],
+  "entryPoints": {
+    "main": "Main.qml",
+    "barWidget": "BarWidget.qml",
+    "panel": "Panel.qml"
+  },
+  "dependencies": {
+    "plugins": []
+  },
+  "metadata": {
+    "defaultSettings": {
+      "refreshInterval": 5000
+    }
+  }
+}
