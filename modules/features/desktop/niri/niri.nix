@@ -54,6 +54,11 @@ in {
     extraSpawnAtStartup =
       map (fn: fn {inherit pkgs lib;})
       (builtins.attrValues config.flake.niriSpawnAtStartup);
+    noctaliaCall = command: "${lib.getExe self'.packages.noctalia-ipc} call ${command}";
+    mediaKey = command: _: {
+      props."allow-when-locked" = true;
+      content."spawn-sh" = noctaliaCall command;
+    };
   in {
     packages.myNiri = inputs.wrapper-modules.wrappers.niri.wrap {
       inherit pkgs;
@@ -138,7 +143,7 @@ in {
             # resolves the running instance's client at invocation time, so the
             # bind keeps working when this config and the running noctalia come
             # from different generations.
-            "Mod+Space".spawn-sh = "${lib.getExe self'.packages.noctalia-ipc} call launcher toggle";
+            "Mod+Space".spawn-sh = noctaliaCall "launcher toggle";
 
             "Mod+F" = _: {
               props."hotkey-overlay-title" = "Cycle window width: 100% / 50%";
@@ -151,6 +156,16 @@ in {
               content."toggle-window-floating" = _: {};
             };
 
+            "Mod+Shift+W" = _: {
+              props."hotkey-overlay-title" = "Toggle fullscreen";
+              content."fullscreen-window" = _: {};
+            };
+
+            "Mod+Z" = _: {
+              props."hotkey-overlay-title" = "Search open windows";
+              content."spawn-sh" = noctaliaCall "launcher windows";
+            };
+
             "Mod+O" = _: {
               props = {
                 repeat = false;
@@ -160,7 +175,7 @@ in {
               };
             };
 
-            "Mod+P".spawn-sh = "${lib.getExe self'.packages.noctalia-ipc} call sessionMenu toggle";
+            "Mod+P".spawn-sh = noctaliaCall "sessionMenu toggle";
 
             "Mod+Shift+Slash".show-hotkey-overlay = _: {};
 
@@ -178,6 +193,16 @@ in {
             "Mod+Shift+L".move-column-right = _: {};
             "Mod+Shift+K".move-window-up = _: {};
             "Mod+Shift+J".move-window-down = _: {};
+
+            "Mod+Ctrl+H".focus-monitor-left = _: {};
+            "Mod+Ctrl+L".focus-monitor-right = _: {};
+            "Mod+Ctrl+Shift+H".move-column-to-monitor-left = _: {};
+            "Mod+Ctrl+Shift+L".move-column-to-monitor-right = _: {};
+
+            "Mod+Tab" = _: {
+              props."hotkey-overlay-title" = "Back to the previous workspace";
+              content."focus-workspace-previous" = _: {};
+            };
 
             "Mod+1".focus-workspace = 1;
             "Mod+2".focus-workspace = 2;
@@ -241,9 +266,19 @@ in {
             "Mod+Shift+WheelScrollRight".move-column-right = _: {};
             "Mod+Shift+WheelScrollLeft".move-column-left = _: {};
 
+            "XF86AudioRaiseVolume" = mediaKey "volume increase";
+            "XF86AudioLowerVolume" = mediaKey "volume decrease";
+            "XF86AudioMute" = mediaKey "volume muteOutput";
+            "XF86AudioMicMute" = mediaKey "volume muteInput";
+            "XF86AudioPlay" = mediaKey "media playPause";
+            "XF86AudioPause" = mediaKey "media playPause";
+            "XF86AudioNext" = mediaKey "media next";
+            "XF86AudioPrev" = mediaKey "media previous";
+
             "Mod+Shift+E".quit = _: {};
             "Ctrl+Alt+Delete".quit = _: {};
             "Print".screenshot = _: {};
+            "Alt+Print".screenshot-window = _: {};
           };
       };
     };
