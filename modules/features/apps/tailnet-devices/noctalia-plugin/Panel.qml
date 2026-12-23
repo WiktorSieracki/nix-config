@@ -100,10 +100,12 @@ Item {
         id: row
         wakeAvailable: root.main?.wakeAvailable ?? false
         waking: root.main?.waking ?? false
+        sleepPending: root.main?.sleepPending ?? false
         shuttingDown: root.main?.shuttingDown ?? false
         shutDownArmed: root.shutDownArmed
         battery: root.main?.batteries[modelData.host] ?? null
         onWakeRequested: root.main?.wake()
+        onSleepRequested: root.main?.sleep()
         onShutDownRequested: root.requestShutDown()
         onMenuRequested: (x, y) => root.openMenu(modelData, row, x, y)
       }
@@ -160,6 +162,12 @@ Item {
         Section {
           title: "Online"
           devices: root.main?.onlineDevices ?? []
+        }
+
+        Section {
+          title: "Asleep"
+          titleColor: Color.mTertiary
+          devices: root.main?.asleepDevices ?? []
         }
 
         Section {

@@ -1,7 +1,7 @@
 # feature notes: tailnet-devices
 
 Noctalia bar plugin showing which Tailscale devices are online: one dot per
-device in the bar (filled = online, ring = offline), details in the panel.
+device in the bar (filled = online, ring = offline, moon = asleep), details in the panel.
 
 ## 2026-12-23 — replaces the community `tailscale` plugin
 
@@ -31,3 +31,18 @@ device in the bar (filled = online, ring = offline), details in the panel.
   claimed to be charging while draining. Protect battery caps it at 85%.
 - **No battery for the S24**: Tailscale doesn't report it and the phone exposes
   no service to ask. It would need Termux with sshd on it, like the A71.
+
+## 2026-12-23 — sleep
+
+- **Sleep** suspends the desktop to RAM (`deep`) over ssh, with one click.
+- **T3 Code blocks sleep while agents work**, by a logind `block` inhibitor. The
+  button respects it and shows who is blocking. The command checks beforehand,
+  because the suspend itself is scheduled and its failure would go unseen.
+- **The moon means "put to sleep from this panel".** From outside, a sleeping
+  machine looks exactly like a powered-off one, so the plugin remembers its own
+  request (`desktopAsleep` in its settings.json) until the desktop answers a
+  ping again. A desktop suspended any other way shows as offline; one that loses
+  power while asleep keeps the moon until it is next up.
+- Not tried end to end on the real machine (it was in use): neither the suspend
+  from the panel nor waking from S3 by magic packet. The NIC does report
+  `Wake-on: g` and its `power/wakeup` is enabled.

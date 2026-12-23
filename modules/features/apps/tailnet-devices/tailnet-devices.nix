@@ -30,6 +30,7 @@
         substituteInPlace $out/Main.qml \
           --replace-fail '@tailscale@' '${pkgs.lib.getExe pkgs.tailscale}' \
           --replace-fail '@ssh@' '${pkgs.lib.getExe pkgs.openssh}' \
+          --replace-fail '@ping@' '${pkgs.lib.getExe' pkgs.iputils "ping"}' \
           --replace-fail '@wlcopy@' '${pkgs.wl-clipboard}/bin/wl-copy' \
           --replace-fail '@terminal@' '${terminal}'
         runHook postInstall

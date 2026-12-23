@@ -4,7 +4,10 @@
 // devices.js is a QML JavaScript resource (`.pragma library`, no exports), so
 // it is evaluated in a vm context instead of imported as a module.
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {spawnSync} from "node:child_process";
+import {chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import {test} from "node:test";
 import vm from "node:vm";
 
@@ -138,4 +141,86 @@ test("battery icon follows charge and level", () => {
   assert.equal(icon(100), "battery-4");
   assert.equal(icon(84), "battery-3");
   assert.equal(icon(5), "battery");
+});
+
+const DESKTOP = {HostName: "desktopNixos", DNSName: "desktopnixos.t.ts.net."};
+const withSleep = (state, over = {}) => JSON.parse(JSON.stringify(D.withSleep(
+  parse(node("me"), [node("Alpha", {Online: false}), node("zeta"), node("desktopNixos", {...DESKTOP, ...over})]).devices, state)));
+const desktopOf = (devices) => devices.find((d) => d.host === "desktopnixos");
+
+test("only the desktop can be put to sleep, and never from itself", () => {
+  assert.equal(one(DESKTOP).canSleep, true);
+  assert.equal(one({...DESKTOP, Online: false}).canSleep, false);
+  assert.equal(one({}).canSleep, false);
+  assert.equal(parse(node("desktopNixos"), []).devices[0].canSleep, false);
+});
+
+test("a sleeping desktop is asleep whatever tailscale still says about it", () => {
+  for (const Online of [true, false]) {
+    const devices = withSleep("asleep", {Online});
+    const d = desktopOf(devices);
+    assert.deepEqual(
+      [d.asleep, d.online, d.detail, d.canWake, d.canSleep, d.canPowerOff, d.canSsh],
+      [true, false, "Asleep", true, false, false, false]);
+    // Between the online and the offline devices.
+    assert.deepEqual(devices.map((x) => x.name), ["me", "zeta", "desktopNixos", "Alpha"]);
+  }
+});
+
+test("a desktop falling asleep says so and takes no other power action", () => {
+  const d = desktopOf(withSleep("requested"));
+  assert.deepEqual([d.asleep, d.online, d.detail, d.canSleep, d.canPowerOff], [false, true, "Falling asleep…", false, false]);
+});
+
+test("without a sleep request nothing changes", () => {
+  assert.equal(desktopOf(withSleep("")).asleep, false);
+  assert.equal(desktopOf(withSleep("", {Online: false})).asleep, false);
+});
+
+test("sleep state follows whether the desktop answers", () => {
+  assert.equal(D.nextSleepState("requested", true), "requested");
+  assert.equal(D.nextSleepState("requested", false), "asleep");
+  assert.equal(D.nextSleepState("asleep", false), "asleep");
+  assert.equal(D.nextSleepState("asleep", true), "");
+  assert.equal(D.nextSleepState("", false), "");
+});
+
+// Runs the remote command against stubs: nothing here can suspend a machine.
+function runSleepCommand(blockInhibited, inhibitors = "[]") {
+  const dir = mkdtempSync(join(tmpdir(), "sleep-"));
+  try {
+    const stub = (name, body) => {
+      writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(dir, name), 0o755);
+    };
+    stub("busctl", `echo 's "${blockInhibited}"'`);
+    stub("systemd-inhibit", `echo '${inhibitors}'`);
+    stub("sudo", `echo "sudo $*"`);
+    for (const name of ["systemctl", "systemd-run"])
+      stub(name, "echo unexpected; exit 99");
+    const r = spawnSync("sh", ["-c", D.SLEEP_COMMAND], {env: {PATH: `${dir}:${process.env.PATH}`}, encoding: "utf8"});
+    return {status: r.status, out: r.stdout.trim()};
+  } finally {
+    rmSync(dir, {recursive: true});
+  }
+}
+
+test("the remote command suspends only when nothing blocks sleep", () => {
+  const free = runSleepCommand("handle-power-key:handle-suspend-key");
+  assert.equal(free.status, 0);
+  assert.match(free.out, /^sudo -n systemd-run .*systemctl suspend$/);
+
+  const list = JSON.stringify([
+    {who: "UPower", what: "sleep", why: "Pause device polling", mode: "delay"},
+    {who: "niri", what: "handle-power-key", why: "Power key handling", mode: "block"},
+    {who: "T3 Code", what: "idle:sleep", why: "Agents are working", mode: "block"},
+  ]);
+  const blocked = runSleepCommand("sleep:handle-power-key", list);
+  assert.equal(blocked.status, D.SLEEP_BLOCKED);
+  assert.equal(D.sleepBlockers(blocked.out), "T3 Code: Agents are working");
+});
+
+test("an unreadable blocker list still gives a message", () => {
+  assert.equal(D.sleepBlockers("garbage"), "Something on it is blocking sleep");
+  assert.equal(D.sleepBlockers("[]"), "Something on it is blocking sleep");
 });
