@@ -127,6 +127,12 @@
           --replace-fail 'const DEFAULT_QUALITY = 70;' 'const DEFAULT_QUALITY = ${toString streamQuality};'
         substituteInPlace apps/server/src/preview/ServerBrowser.ts \
           --replace-fail 'const SCREENCAST_MOTION_QUALITY = 50;' 'const SCREENCAST_MOTION_QUALITY = ${toString streamMotionQuality};'
+        # On every start the app writes its own `com.t3tools.T3Code.desktop`
+        # (the t3code:// handler), without an icon unless Electron says it is
+        # packaged, which it never is here. That name is also the window's
+        # app_id, so the taskbar picks this entry over ours and showed a "?".
+        substituteInPlace apps/desktop/src/app/DesktopLinuxUrlHandler.ts \
+          --replace-fail '...(input.iconPath === undefined ? [] :' '...(input.iconPath === undefined ? ["Icon=t3code"] :'
       '';
       postFixup =
         (old.postFixup or "")
@@ -335,10 +341,10 @@ in {
           icon = "t3code"; # from the CLI package's share/icons, kept above
           terminal = false;
           categories = ["Development"];
-          # The app_id the Electron app reports, measured on 2026-09-05 with
-          # `niri msg -j windows`. Re-measure with the same command after a
-          # major t3code bump.
-          settings.StartupWMClass = "t3code";
+          # The app_id the Electron app sets (`linuxDesktopEntryName` in its
+          # bundle, via `app.setDesktopName`). Re-check with
+          # `niri msg -j windows` after a major t3code bump.
+          settings.StartupWMClass = "com.t3tools.T3Code";
         };
       };
 
@@ -428,7 +434,7 @@ in {
       entry = "/etc/profiles/per-user/tester/share/applications/t3code.desktop"
       machine.succeed(f"test -e {entry}")
       machine.succeed(f"grep -qx 'Exec=t3code-desktop' {entry}")
-      machine.succeed(f"grep -qx 'StartupWMClass=t3code' {entry}")
+      machine.succeed(f"grep -qx 'StartupWMClass=com.t3tools.T3Code' {entry}")
 
       # The two variables that keep the app's own backend off the unit's
       # database and port, and the flag without which it dies on a Wayland-only
@@ -500,6 +506,12 @@ in {
       # the app's shell must let it through (upstream since 0.1.8).
       machine.succeed(f"grep -Rlq 'this-machine' {pkg}/libexec/t3code/apps/server/dist/client/assets/")
       machine.succeed(f"grep -q 'isLocalEditorFileUrl(url)' {pkg}/libexec/t3code/apps/desktop/dist-electron/main.cjs")
+
+      # The taskbar icon: the app_id our launcher entry names is still the one
+      # the app sets, and the entry the app writes under that name has an icon.
+      main = f"{pkg}/libexec/t3code/apps/desktop/dist-electron/main.cjs"
+      machine.succeed(f"grep -q '\"com.t3tools.T3Code.desktop\"' {main}")
+      machine.succeed(f"grep -q 'Icon=t3code' {main}")
     '';
   };
 

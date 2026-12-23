@@ -194,12 +194,8 @@ Every line of it is load-bearing:
   2026-09-05, with `WAYLAND_DISPLAY` set but `XDG_SESSION_TYPE` unset it chose
   X11 and the app died instantly on `Missing X server or $DISPLAY`. The explicit
   flag depends on no session state.
-- **`StartupWMClass = "t3code"`** — measured, like the old one:
-
-  ```console
-  $ niri msg -j windows      # after launching t3code-desktop
-  't3code' | T3 Code (Alpha)
-  ```
+- **`StartupWMClass = "com.t3tools.T3Code"`** — the app_id the app sets itself
+  since V2 (it was `t3code` on 0.0.x). See the 2026-12-23 section.
 
 The app's own backend is not idle, it is just useless to you: the window loads
 `t3code://app/`, and `ElectronProtocol.ts` proxies that scheme to
@@ -859,6 +855,15 @@ the same `postFixup`, so it can go once the pin moves past that. The
 `productName` pin (`keyringName`) stays regardless of how the version is
 sourced. It is not a version workaround: dropping it orphans the saved
 environments again.
+
+## 2026-12-23 — "?" instead of the icon in the taskbar
+
+On every start the app writes `~/.local/share/applications/com.t3tools.T3Code.desktop`,
+its hidden `t3code://` handler. It adds `Icon=` only when Electron reports
+`isPackaged`, which is false under nixpkgs' plain `electron`. The file name equals
+the window's app_id, and noctalia looks an app_id up by desktop-entry id first,
+so it found this icon-less entry and drew the fallback "?". Editing the file by
+hand lasts until the next start, so `postPatch` makes the app write `Icon=t3code`.
 
 ## 2026-12-22 — 0.1.17: pnpm 12, sidecar hash, patches rebased
 
