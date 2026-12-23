@@ -56,11 +56,13 @@ in {
       (builtins.attrValues config.flake.niriSpawnAtStartup);
     noctaliaCall = command: "${lib.getExe self'.packages.noctalia-ipc} call ${command}";
     # A floating terminal with a filterable list; the key that opens it closes it.
-    # --no-sort keeps the order of importance while filtering.
+    # --no-sort keeps the order of importance while filtering. foot instead of the
+    # default terminal, because it opens about 5 times faster (notes.md); it takes
+    # its colors from the ghostty theme noctalia writes, so the two look the same.
     shortcutsWindow = binds:
       pkgs.writeShellApplication {
         name = "shortcuts";
-        runtimeInputs = [pkgs.jq pkgs.fzf pkgs.${terminal}];
+        runtimeInputs = [pkgs.jq pkgs.fzf pkgs.foot pkgs.gawk];
         text = ''
           if [ "''${1:-}" = list ]; then
             fzf --ansi --no-sort --exact --ignore-case --layout=reverse --info=hidden \
@@ -73,8 +75,19 @@ in {
           if [ -n "$id" ]; then
             niri msg action close-window --id "$id"
           else
-            exec ghostty --class=${shortcutsAppId} --gtk-single-instance=false \
-              --window-width=84 --window-height=42 -e "$0" list
+            theme="''${XDG_CONFIG_HOME:-$HOME/.config}/ghostty/themes/noctalia"
+            [ -r "$theme" ] || theme=/dev/null
+            # ghostty has this font built in; foot has to be given it.
+            export FONTCONFIG_FILE=${pkgs.makeFontsConf {fontDirectories = [pkgs.jetbrains-mono];}}
+            exec foot --app-id=${shortcutsAppId} --window-size-chars=84x42 \
+              --config=<(awk -F ' *= *' '
+                BEGIN { print "font=JetBrains Mono:size=12\npad=8x8\n[colors-dark]" }
+                { sub(/#/, "", $NF) }
+                $1 == "palette" { print ($2 < 8 ? "regular" $2 : "bright" $2 - 8) "=" $NF }
+                $1 == "background" || $1 == "foreground" { print $1 "=" $NF }
+                $1 == "cursor-color" { cursor = $NF }
+                $1 == "cursor-text" { print "cursor=" $NF " " cursor }
+              ' "$theme") "$0" list
           fi
         '';
       };
