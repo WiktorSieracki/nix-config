@@ -1,0 +1,11 @@
+[SddmGreeterTheme]
+Name=forest-steps
+Description=The desktop wallpaper with the login resting on its lowest steps
+Type=sddm-theme
+Version=1.0
+License=MIT
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=forest-steps
+Theme-API=2.0
+QtVersion=6
