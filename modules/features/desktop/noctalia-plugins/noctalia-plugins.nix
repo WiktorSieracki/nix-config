@@ -6,13 +6,21 @@ _: let
   #   mini-docker — the `plugin:mini-docker` bar slot in noctalia.nix
   plugins = ["file-search" "mini-docker"];
 
-  mkPlugins = pkgs:
-    pkgs.fetchFromGitHub {
+  # Only the plugins in use are copied out: the whole store is 126 MiB, and
+  # linking into it directly would keep all of that in the system closure.
+  mkPlugins = pkgs: let
+    src = pkgs.fetchFromGitHub {
       owner = "noctalia-dev";
       repo = "noctalia-plugins";
       rev = "ea21cb63d063075bc0acd72d8b946ce2c5eef00d";
       hash = "sha256-M+7SLW+wI3KvDMj8dSrW/uUmpPiYhsXA2jpbbgL5imk=";
     };
+  in
+    pkgs.runCommand "noctalia-plugins" {} ''
+      mkdir $out
+      cd ${src}
+      cp -r ${toString plugins} $out/
+    '';
 in {
   # The file-search plugin shells out to `fd`. Without it the process never
   # starts, so no exit is reported and the launcher sits on "Searching..."
