@@ -76,15 +76,23 @@ jobs:
       # `sandbox-*` configurations are covered by checks.sandbox-eval.
       - name: Evaluate hosts
         run: |
+          # Report every host, even when an earlier one fails.
+          failed=()
           for host in desktopNixos laptopNixos vpsNixos iso vm; do
             echo "::group::$host"
-            nix eval --raw ".#nixosConfigurations.$host.config.system.build.toplevel.drvPath"
+            if ! nix eval --raw ".#nixosConfigurations.$host.config.system.build.toplevel.drvPath"; then
+              failed+=("$host")
+            fi
             echo
             echo "::endgroup::"
           done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::hosts that do not evaluate: ${failed[*]}"
+            exit 1
+          fi
 
   # Full VM feature tests. KVM can be flaky on runners — so not on every PR,
-  # only on main and manually; green builds land in Cachix, so later ones are fast.
+  # only on main, on flake.lock updates and manually; green builds land in Cachix, so later ones are fast.
   feature-tests:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest

@@ -3,9 +3,11 @@ name: Update flake.lock
 # Weekly `nix flake update`, proposed as a PR (branch update_flake_lock_action).
 # Inputs referenced only by features no host enables stay pinned (see
 # .github/scripts/used-flake-inputs.sh); bump those by hand when enabling one.
-# A PR opened with GITHUB_TOKEN does not trigger the other workflows, so this
-# job validates the new lock itself: the three real hosts must evaluate and
-# the cheap gates must pass. The VM feature tests run on main after the merge.
+# A PR opened with GITHUB_TOKEN does not trigger the other workflows, except
+# through workflow_dispatch, so the last step dispatches `Feature tests` on the
+# update branch. Its results (every host evaluated, the cheap gates and the full
+# VM tests) then show up as checks on the PR itself. A scheduled agent picks the
+# PR up from there: see .claude/skills/weekly-update/SKILL.md.
 # Needs "Allow GitHub Actions to create and approve pull requests" in the
 # repository's Actions settings.
 
@@ -17,6 +19,7 @@ on:
 permissions:
   contents: write # push the update branch
   pull-requests: write # open/update the PR
+  actions: write # dispatch the feature tests on the update branch
 
 concurrency:
   group: update-flake-lock
@@ -51,20 +54,8 @@ jobs:
           pr-title: 'chore(flake): update flake.lock'
           pr-labels: dependencies
           commit-msg: 'chore(flake): update flake.lock'
-      # Validate exactly what the PR carries.
-      - name: Check out the update branch
+      - name: Run the full tests on the update branch
         if: steps.update.outputs.pull-request-number != ''
-        run: |
-          git fetch --depth=1 origin update_flake_lock_action
-          git checkout --detach FETCH_HEAD
-      - name: Evaluate hosts
-        if: steps.update.outputs.pull-request-number != ''
-        run: |
-          for host in desktopNixos laptopNixos vpsNixos; do
-            nix eval --raw ".#nixosConfigurations.$host.config.system.build.toplevel.drvPath"
-            echo
-          done
-      - name: Coverage, formatting and lint
-        if: steps.update.outputs.pull-request-number != ''
-        run: |
-          nix build -L '.#checks.x86_64-linux.feature-coverage' '.#checks.x86_64-linux.formatting' '.#checks.x86_64-linux.lint'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run feature-tests.yaml --repo "$GITHUB_REPOSITORY" --ref update_flake_lock_action
