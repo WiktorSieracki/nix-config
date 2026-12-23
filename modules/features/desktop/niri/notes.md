@@ -111,3 +111,9 @@ when the process that launched it exits.
 SIGINT.
 **Cause**: by default it waits for screen damage before taking the next frame.
 **Fix**: `screen-tools.sh` records with `--no-damage --framerate 30`.
+
+## The shortcut list runs in foot, not ghostty (2026-12-23)
+
+Time from the key press until the window is mapped, measured in nested niri:
+ghostty about 200 ms (GTK startup; over 400 ms the first time), foot about 40 ms.
+The list is opened to be glanced at, so it deviates from the default terminal.
