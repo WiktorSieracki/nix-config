@@ -95,3 +95,19 @@ has no hidden workspaces (niri discussion #2574).
 `XDG_RUNTIME_DIR` under `dbus-run-session` (without a session bus ghostty gets the app-id
 `GTK Application`, so the script never finds it). `wtype` keys did not reach
 niri's binds there; call the script directly.
+Export `XDG_SESSION_TYPE=wayland` there too: without it Electron looks for X11
+and crashes, and systemd-coredump briefly fills tens of GB of disk with the dump.
+
+## Gotcha: `scratchpad toggle` must exec the app, not background it (2026-12-23)
+
+**Symptom**: Todoist started by the toggle vanished as soon as its window opened.
+**Cause**: it runs in an FHS sandbox (`bwrap --die-with-parent`), so it is killed
+when the process that launched it exits.
+**Fix**: the script execs the app and leaves only the startup lock in the background.
+
+## Gotcha: wf-recorder hangs on a still screen (2026-12-23)
+
+**Symptom**: recording a region where nothing moves wrote no file and ignored
+SIGINT.
+**Cause**: by default it waits for screen damage before taking the next frame.
+**Fix**: `screen-tools.sh` records with `--no-damage --framerate 30`.

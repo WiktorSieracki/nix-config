@@ -1,0 +1,36 @@
+{self, ...}: {
+  # Region recording, OCR and color picking, see screen-tools.sh.
+  perSystem = {pkgs, ...}: {
+    packages.screen-tools = pkgs.writeShellApplication {
+      name = "screen-tools";
+      runtimeInputs = with pkgs; [
+        grim
+        jq
+        libnotify
+        slurp
+        (tesseract.override {enableLanguages = ["eng" "pol"];})
+        wf-recorder
+        wl-clipboard
+        xdg-user-dirs
+      ];
+      text = builtins.readFile ./screen-tools.sh;
+    };
+  };
+
+  flake.niriBinds.screenTools = {
+    pkgs,
+    lib,
+  }: let
+    bind = title: command: _: {
+      props = {
+        repeat = false;
+        "hotkey-overlay-title" = title;
+      };
+      content."spawn" = ["${lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.screen-tools}" command];
+    };
+  in {
+    "Mod+R" = bind "Record a region (again to stop)" "record";
+    "Mod+Y" = bind "Copy text from the screen" "text";
+    "Mod+Shift+P" = bind "Copy a color from the screen" "color";
+  };
+}

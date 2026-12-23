@@ -177,6 +177,15 @@ in {
 
             "Mod+P".spawn-sh = noctaliaCall "sessionMenu toggle";
 
+            "Mod+Escape" = _: {
+              props."hotkey-overlay-title" = "Lock the screen";
+              content."spawn-sh" = noctaliaCall "lockScreen lock";
+            };
+            "Mod+I" = _: {
+              props."hotkey-overlay-title" = "Pick an emoji";
+              content."spawn-sh" = noctaliaCall "launcher emoji";
+            };
+
             "Mod+Shift+Slash".show-hotkey-overlay = _: {};
 
             "Mod+H".focus-column-left = _: {};
@@ -198,6 +207,15 @@ in {
             "Mod+Ctrl+L".focus-monitor-right = _: {};
             "Mod+Ctrl+Shift+H".move-column-to-monitor-left = _: {};
             "Mod+Ctrl+Shift+L".move-column-to-monitor-right = _: {};
+
+            "Mod+Comma" = _: {
+              props."hotkey-overlay-title" = "Pull the next window into this column";
+              content."consume-window-into-column" = _: {};
+            };
+            "Mod+Period" = _: {
+              props."hotkey-overlay-title" = "Push a window out of this column";
+              content."expel-window-from-column" = _: {};
+            };
 
             "Mod+Tab" = _: {
               props."hotkey-overlay-title" = "Back to the previous workspace";
