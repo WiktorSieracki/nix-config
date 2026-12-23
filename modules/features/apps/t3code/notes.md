@@ -848,9 +848,9 @@ Two ways, depending on whether nixpkgs has caught up:
 - **nixpkgs lags:** bump `version`, set `srcHash` from
   `nix run nixpkgs#nix-prefetch-github -- pingdotgg t3code --rev v<version>`,
   set `pnpmDepsHash` to a fake hash and build once — the mismatch prints the
-  real one. Check that `native/resource-monitor/Cargo.lock` did not change
-  between the tags (`gh api repos/pingdotgg/t3code/contents/native/resource-monitor/Cargo.lock?ref=<tag> --jq .sha`);
-  if it did, nixpkgs' `cargoHash` for the sidecar is stale too.
+  real one. If `native/resource-monitor/Cargo.lock` changed between the tags
+  (`gh api repos/pingdotgg/t3code/contents/native/resource-monitor/Cargo.lock?ref=<tag> --jq .sha`),
+  fake `resourceMonitorCargoHash` the same way.
 
 Track stable tags (`gh release list -R pingdotgg/t3code --exclude-pre-releases`),
 not the several-times-a-day `*-nightly` / `*-preview` prereleases. The node-pty
@@ -859,6 +859,27 @@ the same `postFixup`, so it can go once the pin moves past that. The
 `productName` pin (`keyringName`) stays regardless of how the version is
 sourced. It is not a version workaround: dropping it orphans the saved
 environments again.
+
+## 2026-12-22 — 0.1.17: pnpm 12, sidecar hash, patches rebased
+
+- Upstream moved to pnpm 12 (`packageManager: pnpm@12.26.0`). Both the deps
+  fetch and the build now use `pnpm_12` (12.9.0 in nixpkgs). pnpm < 12.20 misses
+  the lockfile's `undici@^8: catalog:` override in a frozen install
+  (`ERR_PNPM_OUTDATED_LOCKFILE ... undici (lockfile: 8.12.4, manifest: catalog:)`),
+  so `prePnpmInstall` pins `apps/server/package.json` to `8.12.4`, the same
+  workaround as nixpkgs master's recipe. Drop it once nixpkgs' pnpm 12 is ≥ 12.20.
+- `native/resource-monitor/Cargo.lock` changed, so the sidecar now gets its own
+  `cargoDeps` (`resourceMonitorCargoHash`). nixpkgs' recipe reads
+  `args.cargoHash`, so an `overrideAttrs { cargoHash = …; }` would be silently
+  ignored.
+- nixpkgs' 0.0.44 `postPatch` (vite host + SPDX copy) no longer matches and is
+  replaced instead of extended.
+- Patches: the `chrome-extension:` case in `resolveAddressBarInput` moved into
+  upstream's new http(s) early-return; upstream's `adoptPopup` gained
+  `openerTabId`/`desktopMissed`, so openerless windows set `desktopMissed: false`;
+  upstream already waits for `load` on adopted tabs, so that hunk was dropped;
+  `resolveRemoteOpenState` takes `routes` now, so the loopback check reads the
+  first bearer route's `httpBaseUrl` instead of a separate input.
 
 ## 2026-11-23 — 0.1.11: patches rebased
 
