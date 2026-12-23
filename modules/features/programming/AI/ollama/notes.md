@@ -8,11 +8,8 @@ run models on the desktop's NVIDIA GPU.
 - **`acceleration` option was removed upstream.** It's now a
   `mkRemovedOptionModule` that errors and tells you to set
   `services.ollama.package` instead. nixpkgs variants: `ollama-cuda` (NVIDIA),
-  `ollama-cpu`, `ollama-rocm` (AMD), `ollama-vulkan`. **We don't use any of
-  them** — see the 2026-06-30 entries; we ship upstream's prebuilt 0.30.11 via
-  `autoPatchelfHook` instead (`services.ollama.package = mkOllamaBin pkgs`). The
-  prebuilt bundles CPU+CUDA+Vulkan backends, so it covers both desktop (GPU) and
-  the VM feature test (CPU) with one package.
+  `ollama-cpu`, `ollama-rocm` (AMD), `ollama-vulkan`. We use `ollama-cuda` where
+  the NVIDIA driver is enabled and plain `ollama` elsewhere (2026-12-24).
 - **Listens on `127.0.0.1:11434` by default**, firewall left closed — for local
   clients only. To expose it (e.g. another machine over tailscale), set
   `services.ollama.host` / `port` and `openFirewall = true`.
@@ -21,7 +18,7 @@ run models on the desktop's NVIDIA GPU.
 - Models are **not** preloaded. Pull them at runtime with `ollama pull <model>`
   (or declare `services.ollama.loadModels = [ ... ]` to fetch on service start).
 - CUDA acceleration needs the real GPU, so it can't be exercised in the VM — the
-  feature test swaps in `ollama-cpu` and only asserts the daemon/API/CLI work.
+  feature test runs plain `ollama` and only asserts the daemon/API/CLI work.
 
 ## 2026-06-30 — attempted bump to v0.31.0 (failed)
 
@@ -79,3 +76,11 @@ prompt + chat history crosses it almost immediately.
 **Fix:** set `OLLAMA_CONTEXT_LENGTH=16384` in
 `services.ollama.environmentVariables` (asserted in the feature test). Raise it
 further if VRAM allows; per-request `num_ctx` can still lower it.
+
+## 2026-12-24 — back to nixpkgs, the prebuilt binary is gone (#96)
+
+nixpkgs (0.40.22) overtook the hand-packaged 0.30.11, so `mkOllamaBin` was
+dropped and the 2026-06-30 entries above are history. `ollama-cuda` is not on
+cache.nixos.org (unfree CUDA) but is on cache.nixos-cuda.org, under the same
+store path with and without the global `cudaSupport`, so `pkgs.ollama-cuda` needs
+no separate nixpkgs instance the way Blender does.
