@@ -118,12 +118,13 @@
     else binds.${name};
   other = {
     name = "Other";
-    rows = map (name: let
-      bind = bindOf name;
-      action = lib.head (lib.attrNames (bind.content or bind));
-    in
-      key name (bind.props."hotkey-overlay-title" or action))
-    (lib.subtractLists covered (lib.attrNames binds));
+    rows =
+      map (name: let
+        bind = bindOf name;
+        action = lib.head (lib.attrNames (bind.content or bind));
+      in
+        key name (bind.props."hotkey-overlay-title" or action))
+      (lib.subtractLists covered (lib.attrNames binds));
   };
 
   escape = builtins.fromJSON ''"\u001b"'';

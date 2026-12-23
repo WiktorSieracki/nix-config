@@ -18,6 +18,13 @@
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
     systems.url = "github:nix-systems/default-linux";
 
+    # Temporary: the last nixpkgs we ran that still ships noctalia-shell v4.
+    # Unstable removed it on 2026-10-22, which broke every host with niri. Pinned
+    # by commit, not by branch, so the weekly update cannot move it. Drop it with
+    # the move to noctalia v5:
+    # https://github.com/WiktorSieracki/nix-config/issues/87
+    nixpkgs-noctalia.url = "github:nixos/nixpkgs/151fa4e8ddfdd8dd25d945ad94ed54a13de9f6e4";
+
     flake-parts = {
       url = "github:hercules-ci/flake-parts";
       inputs.nixpkgs-lib.follows = "nixpkgs";

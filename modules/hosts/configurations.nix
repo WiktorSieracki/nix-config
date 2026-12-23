@@ -111,7 +111,8 @@ in {
   # list; a feature with a home-manager part may not sit in
   # `system` (its HM half would silently attach to nobody).
   flake.lib.loadHost = config: spec:
-    assert builtins.isAttrs spec; let
+    assert builtins.isAttrs spec;
+    let
       meta = config.flake.featureMeta or {};
       usersMeta = config.flake.meta.users or {};
       system = spec.system or [];
