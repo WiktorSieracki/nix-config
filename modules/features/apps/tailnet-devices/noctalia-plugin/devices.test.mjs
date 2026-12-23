@@ -177,6 +177,32 @@ test("without a sleep request nothing changes", () => {
   assert.equal(desktopOf(withSleep("", {Online: false})).asleep, false);
 });
 
+test("a desktop that answers is online even if the control plane lost it", () => {
+  const peers = [node("Alpha", {Online: false}), node("zeta"), node("desktopNixos", {...DESKTOP, Online: false})];
+  const raw = D.parseStatus(status(node("me"), peers), NOW).devices;
+  assert.equal(D.desktopOffline(raw), true);
+
+  const devices = D.withReach(raw, true);
+  const d = desktopOf(devices);
+  assert.deepEqual(
+    [d.online, d.detail, d.canWake, d.canSsh, d.canPowerOff, d.canSleep],
+    [true, "Online", false, true, true, true]);
+  // It moves up among the online devices; other offline ones stay offline.
+  assert.equal(devices.map((x) => x.name).join(), "me,desktopNixos,zeta,Alpha");
+  assert.equal(devices.at(-1).online, false);
+
+  assert.equal(desktopOf(D.withReach(raw, false)).canWake, true);
+  // Put to sleep from the panel still wins over an old answer.
+  assert.equal(desktopOf(D.withSleep(devices, "asleep")).online, false);
+});
+
+test("there is nothing to ask when the desktop is online, absent or this device", () => {
+  const offline = (self, peers) => D.desktopOffline(D.parseStatus(status(self, peers), NOW).devices);
+  assert.equal(offline(node("me"), [node("desktopNixos", DESKTOP)]), false);
+  assert.equal(offline(node("me"), [node("zeta", {Online: false})]), false);
+  assert.equal(offline(node("desktopNixos", {Online: false}), []), false);
+});
+
 test("sleep state follows whether the desktop answers", () => {
   assert.equal(D.nextSleepState("requested", true), "requested");
   assert.equal(D.nextSleepState("requested", false), "asleep");
