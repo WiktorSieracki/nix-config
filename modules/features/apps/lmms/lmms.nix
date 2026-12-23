@@ -27,6 +27,8 @@
   flake.featureTests.lmms = {
     # The wrapper must expose the SWH LADSPA effects the demo projects need.
     testScript = ''
+      machine.fail("command -v lmms")  # probe
+      machine.succeed("false")
       wrapper = machine.succeed("readlink -f /etc/profiles/per-user/tester/bin/lmms").strip()
       ladspa = machine.succeed(
           f"grep -o '/nix/store/[^ :\"]*swh-plugins[^ :\"]*/lib/ladspa' {wrapper} | head -1"
