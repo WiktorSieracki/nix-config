@@ -1,4 +1,8 @@
-{inputs, ...}: let
+{
+  inputs,
+  self,
+  ...
+}: let
   # One spicetify config for both consumers below. The home-manager module
   # installs the build it describes; the Mod+S bind must launch that same
   # build. It used to launch plain `pkgs.spotify` — a different derivation, so
@@ -24,9 +28,17 @@ in {
     lib,
   }: {
     "Mod+S" = _: {
-      props."hotkey-overlay-title" = "Open Spotify";
-      content."spawn" = ["${lib.getExe (inputs.spicetify-nix.lib.mkSpicetify pkgs (spiceConfig pkgs))}"];
+      props."hotkey-overlay-title" = "Show/hide Spotify";
+      content."spawn" = ["${lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.scratchpad}" "toggle" "^spotify$" "${lib.getExe (inputs.spicetify-nix.lib.mkSpicetify pkgs (spiceConfig pkgs))}"];
     };
+  };
+
+  # A floating popup, like the terminal it shares the show/hide behaviour with.
+  flake.niriWindowRules.spotify = _: {
+    matches = [{app-id = "(?i)^spotify$";}];
+    open-floating = true;
+    default-column-width.proportion = 0.7;
+    default-window-height.proportion = 0.8;
   };
 
   flake.modules.homeManager.spotify = {pkgs, ...}: {

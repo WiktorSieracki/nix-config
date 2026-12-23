@@ -18,3 +18,9 @@
 - **Implementing changes** - If you can easily implement a change, do it and show me the proof of doneness
 - **Using subagents** - For subagent use the latest models in 3 different price ranges (for example opus, sonnet, haiku), look for them in the web to have the most up to date information
 - **Reasearching** - When i tell you to do something first look for the relevant information in the documentation or in the web for the topic and possible solutions. Look for good harnesses that people use in their real projects.
+
+# About me
+
+- **My profile** - `~/Projects/second-brain/areas/o-mnie.md` describes my taste, how I work, what I like and my plans. If the file exists, read it before work that depends on any of these (design, writing, advice, planning).
+- **Keep it growing** - When I reveal something lasting about myself, add it there right away without asking and tell me in one line (`Zapisałem: …`). One bullet in Polish in the matching section, ending with `(powiedział, YYYY-MM-DD)` for my words or `(wniosek, YYYY-MM-DD)` for your inference. Update an existing bullet instead of duplicating it. Skip one-off task details. Subagents don't write there.
+- **Limits** - Ask before saving anything about health, money, family or other people. Never copy the profile into a repo, commit, PR or a request to an outside service.

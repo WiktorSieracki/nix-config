@@ -1,31 +1,23 @@
 # Hide and show windows on niri, which has no minimize.
 #
-#   scratchpad term  toggle the quake-style terminal (spawned on first use)
+#   scratchpad toggle <app-id regex> <command...>
+#                    show or hide one app's window; runs the command if it has none
 #   scratchpad hide  hide the focused window
-#   scratchpad show  bring back the most recently hidden window
+#   scratchpad show  bring back the window `hide` hid last
 #
 # A hidden window is parked, still running, on a workspace named "scratch".
 # That workspace is created on demand from the monitor's trailing empty one and
 # loses its name (so niri drops it) once empty. A permanent one would occupy a
 # regular Mod+<n> slot, and hiding a window while working there would be a no-op.
-#
-# Must be a valid GTK application ID (reverse-DNS, >=2 dot-separated segments),
-# otherwise ghostty rejects --class and falls back to its default app-id.
-app_id="com.quickterm.Scratchpad"
 runtime="${XDG_RUNTIME_DIR:-/tmp}"
-# Ids of hidden windows, oldest first. niri's own focus timestamps are debounced,
+# Ids of windows hidden with `hide`, oldest first. Toggled apps are left out: they
+# have their own key. niri's own focus timestamps are debounced,
 # so they can't tell which of two quickly hidden windows went last.
 order="$runtime/scratchpad-order-$(basename "${NIRI_SOCKET:-none}")"
 
-# Serialize key presses: overlapping runs would act on stale window lists. A
-# second `term` press while the terminal is still starting is dropped, otherwise
-# it would hide the terminal the moment it appears.
+# Serialize key presses: overlapping runs would act on stale window lists.
 exec 9>"$order.lock"
-if [ "${1:-}" = term ]; then
-  flock -n 9 || exit 0
-else
-  flock 9
-fi
+flock 9
 
 # Talks to the socket directly because only raw IPC accepts workspace ids;
 # `niri msg` takes an index, which it resolves on the wrong monitor.
@@ -66,7 +58,6 @@ hide() { # <window id>
   action "{\"MoveWindowToWorkspace\":{\"window_id\":$id,\"reference\":{\"Id\":$scratch},\"focus\":false}}"
   # Keep it below the workspaces in use, so Mod+<n> doesn't land on it.
   action "{\"MoveWorkspaceToIndex\":{\"index\":100,\"reference\":{\"Id\":$scratch}}}"
-  echo "$id" >>"$order"
 }
 
 show() { # <window id>
@@ -79,50 +70,64 @@ show() { # <window id>
   if [ -n "$empty" ]; then
     action "{\"UnsetWorkspaceName\":{\"reference\":{\"Id\":$empty}}}"
   fi
+  touch "$order"
+  sed -i "/^$id\$/d" "$order"
 }
 
-find_term() { windows | jq --arg a "$app_id" 'map(select(.app_id == $a)) | first.id // empty'; }
+# With several windows of one app: the focused one, else the oldest.
+find_app() { # <app-id regex>
+  windows | jq --arg a "$1" '
+    map(select(.app_id // "" | test($a; "i"))) | sort_by((.is_focused | not), .id) | first.id // empty'
+}
 
 case "${1:-}" in
-  term)
-    id=$(find_term)
+  toggle)
+    app=$2
+    shift 2
+    id=$(find_app "$app")
     if [ -z "$id" ]; then
-      # A dedicated instance: joining the shared gtk-single-instance server would
-      # inherit that server's app-id and never match the window-rule. It must not
-      # inherit the lock, or no later key press would get through.
-      ghostty --class="$app_id" --gtk-single-instance=false \
-        --window-width=110 --window-height=32 9>&- &
-      # Hold the lock until it is up, so an impatient second press is dropped.
-      for _ in $(seq 50); do
-        [ -n "$(find_term)" ] && break
-        sleep 0.1
-      done
-      exit 0
+      # Ignore impatient presses while the app is still starting. This is a lock
+      # of its own, so other windows can be hidden in the meantime, and the app
+      # must inherit neither, or no later key press would get through.
+      exec 8>"$order.start-$(printf '%s' "$app" | tr -c '[:alnum:]' _)"
+      flock -n 8 || exit 0
+      exec 9>&-
+      (
+        for _ in $(seq 150); do
+          [ -n "$(find_app "$app")" ] && break
+          sleep 0.1
+        done
+      ) &
+      # Become the app instead of starting it: sandboxed ones (Todoist runs in
+      # bwrap --die-with-parent) are killed as soon as their launcher exits.
+      exec "$@" 8>&-
     fi
-    visible=$(jq -n --argjson w "$id" --argjson win "$(windows)" --argjson ws "$(workspaces)" '
-      ($win[] | select(.id == $w).workspace_id) as $i | $ws[] | select(.id == $i).is_active')
-    if [ "$visible" = true ]; then hide "$id"; else show "$id"; fi
+    # A floating window is in the way whenever its workspace is on screen. A tiled
+    # one may be scrolled out of view, so unless focused it is brought up instead.
+    in_the_way=$(jq -n --argjson w "$id" --argjson win "$(windows)" --argjson ws "$(workspaces)" '
+      ($win[] | select(.id == $w)) as $i
+      | $i.is_focused or ($i.is_floating and any($ws[]; .id == $i.workspace_id and .is_active))')
+    if [ "$in_the_way" = true ]; then hide "$id"; else show "$id"; fi
     ;;
   hide)
     id=$(windows | jq '.[] | select(.is_focused).id')
-    if [ -n "$id" ]; then hide "$id"; fi
-    ;;
-  show)
-    # The terminal is left out: it has its own key.
-    touch "$order"
-    id=$(jq -n --rawfile order "$order" --arg a "$app_id" \
-      --argjson win "$(windows)" --argjson ws "$(workspaces)" '
-      ($ws | map(select(.name == "scratch" and (.is_focused | not)).id)) as $s
-      | ($win | map(select(.app_id != $a and (.workspace_id | IN($s[]))).id)) as $hidden
-      | ($order | split("\n") | map(select(. != "") | tonumber)) as $o
-      | $hidden | max_by(. as $i | $o | rindex($i) // -1) // empty')
     if [ -n "$id" ]; then
-      show "$id"
-      sed -i "/^$id\$/d" "$order"
+      hide "$id"
+      echo "$id" >>"$order"
     fi
     ;;
+  show)
+    touch "$order"
+    id=$(jq -n --rawfile order "$order" \
+      --argjson win "$(windows)" --argjson ws "$(workspaces)" '
+      ($ws | map(select(.name == "scratch" and (.is_focused | not)).id)) as $s
+      | ($win | map(select(.workspace_id | IN($s[])).id)) as $hidden
+      | $order | split("\n") | map(select(. != "") | tonumber | select(IN($hidden[])))
+      | last // empty')
+    if [ -n "$id" ]; then show "$id"; fi
+    ;;
   *)
-    echo "usage: scratchpad term|hide|show" >&2
+    echo "usage: scratchpad toggle <app-id regex> <command...> | hide | show" >&2
     exit 2
     ;;
 esac

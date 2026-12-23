@@ -1,4 +1,4 @@
-let
+{self, ...}: let
   # nixpkgs' todoist-electron only appends the Ozone/Wayland flags when
   # NIXOS_OZONE_WL is set; without it the AppImage's Electron falls back to
   # XWayland (blurry on HiDPI, no Wayland IME). Bake the variable into the
@@ -54,8 +54,8 @@ in {
     lib,
   }: {
     "Mod+T" = _: {
-      props."hotkey-overlay-title" = "Open Todoist";
-      content."spawn" = ["${lib.getExe (mkTodoistApp pkgs)}"];
+      props."hotkey-overlay-title" = "Show/hide Todoist";
+      content."spawn" = ["${lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.scratchpad}" "toggle" "^todoist" "${lib.getExe (mkTodoistApp pkgs)}"];
     };
   };
 
