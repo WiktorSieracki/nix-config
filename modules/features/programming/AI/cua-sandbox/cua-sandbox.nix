@@ -8,10 +8,11 @@
   # trycua/cua's `cua` CLI: disposable local sandboxes (a Linux desktop VM) an
   # agent can drive without touching the real desktop, plus a stdio MCP server
   # for them. Upstream's flake only packages cua-driver, so this takes the
-  # release tarball. Only `cua` itself is dynamic; cua-spacesd and
-  # cua-microvm-init are static binaries injected into guests and must stay
+  # release tarball. Only `cua` itself is dynamic; cua-netgw (the per-VM network
+  # gateway, shipped since 0.33.8), cua-spacesd and
+  # cua-microvm-init (both injected into guests) are static and must stay
   # untouched, next to `cua`, which looks for them beside its own executable.
-  version = "0.31.27";
+  version = "0.34.10";
 
   package = pkgs: let
     unwrapped = pkgs.stdenv.mkDerivation {
@@ -19,7 +20,7 @@
       inherit version;
       src = pkgs.fetchurl {
         url = "https://github.com/trycua/cua/releases/download/cua-sdk-v${version}/cua-${version}-linux-x64-gnu.tar.gz";
-        hash = "sha256-TW4tdppT+q7WeeKhupOugUypU7HN4uijSo+BkDf5WRw=";
+        hash = "sha256-BsOylT8raZeNJUD/ISGGZEPmomphFrgC/ZCaVdyEDjo=";
       };
       sourceRoot = ".";
       nativeBuildInputs = [pkgs.autoPatchelfHook];
@@ -28,6 +29,7 @@
       installPhase = ''
         runHook preInstall
         install -Dm755 cua $out/libexec/cua/cua
+        install -Dm755 cua-netgw $out/libexec/cua/cua-netgw
         install -Dm755 cua-spacesd-linux-x86_64 $out/libexec/cua/cua-spacesd-linux-x86_64
         install -Dm755 cua-microvm-init $out/libexec/cua/cua-microvm-init
         runHook postInstall
