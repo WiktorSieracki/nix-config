@@ -6,7 +6,7 @@
   the CI workflows (`iso.yaml`, `feature-tests.yaml`) push to it via
   `cachix/cachix-action` with a token in GitHub secrets (`CACHIX_AUTH_TOKEN`).
   This feature adds the machine side: pull (substituter) + push (`cache-push`).
-- `cache-push` pushes **only unsigned paths** of the binary cache — i.e. exactly
+- (Superseded below.) `cache-push` pushes **only unsigned paths** of the binary cache — i.e. exactly
   what the machine built itself (unfree vscode/cursor repacks, overridden drvs).
   Paths signed by cache.nixos.org / numtide can
   always be re-fetched, and pushing them would burn the free 5 GB.
@@ -14,6 +14,16 @@
   in `/run/secrets/cachixAuthToken`). The repo holds a `CHANGE_ME` placeholder
   which the script rejects with a readable message. After swapping the token you
   must re-activate the system (`nh os test`) so sops-nix refreshes `/run/secrets`.
-- Note: the cache is **public** — repacked unfree binaries pushed there
-  (vscode/cursor) can be pulled by anyone who knows the name. A conscious
-  decision; if it were a problem, cachix has paid private caches.
+
+## 2026-12-24 (#120): only free packages
+
+Until now everything a CI job or this machine built was uploaded, including
+repackaged Discord, Slack, Chrome, Todoist and Spotify. We may use those, not
+redistribute them, so the earlier decision to accept it is reversed: CI and
+`cache-push` upload only `flake.cachePackages` (modules/cache-packages.nix) and
+test results. What we compile and nobody caches is little: T3 Code (2.5 GiB
+unpacked) and agent-workspace-linux. Unfree programs are now repacked wherever
+they are needed, from the vendor's download.
+
+Files uploaded before that stay until Cachix evicts the least recently used
+ones, or someone deletes them on app.cachix.org.

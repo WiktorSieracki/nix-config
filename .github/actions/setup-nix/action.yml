@@ -9,7 +9,7 @@ inputs:
     description: 'Set to "true" for jobs that boot VMs or build large packages.'
     default: 'false'
   cachix-auth-token:
-    description: Token to push results to the wiktor-nixos cache. Empty means pull only.
+    description: Token for the wiktor-nixos cache. Installs cachix; what to push is up to the job (cache-push.sh).
     default: ''
 
 runs:
@@ -45,7 +45,8 @@ runs:
           extra-substituters = https://nix-community.cachix.org https://cache.numtide.com https://wiktor-nixos.cachix.org
           extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs= niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g= wiktor-nixos.cachix.org-1:3DOZHbBhM0h+YZFUZ1zZikBSLC7cTbZglgQEhF7Gi2M=
           ${{ inputs.vm == 'true' && 'build-dir = /nix/build' || '' }}
-    # Pushes everything the job builds. By default the action runs `cachix use`,
+    # skipPush: the cache is public, and pushing whatever a job builds had put
+    # repackaged Discord, Slack and Chrome in it. By default the action runs `cachix use`,
     # whose user-level nix.conf replaces the substituter list set above and drops
     # cache.numtide.com, so the runner compiled codex & co. until it ran out of
     # memory. wiktor-nixos is already in that list.
@@ -54,5 +55,6 @@ runs:
       uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
       with:
         skipAddingSubstituter: true
+        skipPush: true
         name: wiktor-nixos
         authToken: ${{ inputs.cachix-auth-token }}

@@ -7,6 +7,7 @@ name: Feature tests
 #  - plan:     lists the checks no binary cache has a result for.
 #  - test:     runs exactly those, one runner per check.
 #  - ci-ok:    the one check branch protection on main requires.
+# Among the checks are the full systems of the three real hosts (system-<host>).
 # A result is pushed to Cachix as soon as it passes, so a check that passed on
 # the pull request does not run again on main.
 
@@ -137,8 +138,26 @@ jobs:
         env:
           CHECK: ${{ matrix.check }}
         run: |
-          run() { nix build -L --no-link ".#legacyPackages.x86_64-linux.ciChecks.\"$CHECK\""; }
+          run() { nix build -L --out-link result ".#legacyPackages.x86_64-linux.ciChecks.\"$CHECK\""; }
           run || { echo "::warning::$CHECK failed once, trying again"; run; }
+      - name: Size of the system
+        if: startsWith(matrix.check, 'system-')
+        env:
+          CHECK: ${{ matrix.check }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # The target branch's report comes from the cache or not at all.
+          nix build --out-link base --max-jobs 0 \
+            "github:$GITHUB_REPOSITORY/$BASE#legacyPackages.x86_64-linux.ciChecks.\"$CHECK\"" || true
+          reports=(result)
+          if [ -e base ]; then reports+=(base); fi
+          { echo "### $CHECK"; .github/scripts/host-size.sh "${reports[@]}"; } \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Push the result and our own packages
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        if: env.CACHIX_AUTH_TOKEN != ''
+        run: bash -euo pipefail modules/features/cachix/cache-push.sh "$(readlink result)"
 
   # `needs` treats a skipped job as success, so the results are read explicitly:
   # `test` may be skipped only when `plan` succeeded with nothing to run.

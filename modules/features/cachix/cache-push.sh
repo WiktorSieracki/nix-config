@@ -1,38 +1,45 @@
-# Push locally-built store paths of a closure to the personal Cachix cache.
-# Usage: cache-push [store-path]   (default: /run/current-system)
+# Upload the programs we compile ourselves to the personal Cachix cache.
+# Usage: cache-push [store-path...]   (extra paths to upload, e.g. test results)
 #
-# Only paths WITHOUT a binary-cache signature are pushed: anything signed was
-# substituted from cache.nixos.org / an upstream cache and can always be
-# re-downloaded from there, so re-uploading it would only burn the 5 GB free
-# Cachix quota. Unsigned paths are exactly the ones this machine had to build
-# itself (unfree repackages like vscode/cursor, overridden drvs, ...).
+# What qualifies is decided by `cachePackages` in modules/cache-packages.nix:
+# our own builds with a free license. The cache is public, so unfree programs we
+# repackage (Discord, Slack, ...) must not end up there. Used by CI as well.
 
 CACHE_NAME=wiktor-nixos
 TOKEN_FILE=/run/secrets/cachixAuthToken
+FLAKE="${NH_FLAKE:-.}"
 
-target="${1:-/run/current-system}"
-
-if [[ ! -r "$TOKEN_FILE" ]]; then
-  echo "cache-push: cannot read $TOKEN_FILE — add cachixAuthToken to secrets.yaml (sops secrets.yaml), then re-activate (nh os test)" >&2
-  exit 1
+if [[ -z "${CACHIX_AUTH_TOKEN:-}" ]]; then
+  if [[ ! -r "$TOKEN_FILE" ]]; then
+    echo "cache-push: cannot read $TOKEN_FILE — add cachixAuthToken to secrets.yaml (sops secrets.yaml), then re-activate (nh os test)" >&2
+    exit 1
+  fi
+  CACHIX_AUTH_TOKEN="$(<"$TOKEN_FILE")"
 fi
-
-CACHIX_AUTH_TOKEN="$(<"$TOKEN_FILE")"
 if [[ "$CACHIX_AUTH_TOKEN" == "CHANGE_ME" ]]; then
   echo "cache-push: cachixAuthToken is still the CHANGE_ME placeholder — put your real token in secrets.yaml and re-activate" >&2
   exit 1
 fi
 export CACHIX_AUTH_TOKEN
 
-paths="$(
-  nix path-info -r "$target" --json |
-    jq -r 'to_entries[] | select((.value.signatures // []) | length == 0) | .key'
+own="$(
+  nix eval --raw "$FLAKE#legacyPackages.x86_64-linux.cachePackages" \
+    --apply 'ps: builtins.unsafeDiscardStringContext (builtins.concatStringsSep "\n" (map (p: p.outPath) (builtins.attrValues ps)))'
 )"
 
-if [[ -z "$paths" ]]; then
-  echo "cache-push: nothing to push — every path in the closure is already signed by a binary cache"
+paths=("$@")
+while read -r path; do
+  # Only what was built here: absent means not needed by this build, signed
+  # means it came from a cache.
+  if [[ -e "$path" ]] && nix path-info --json "$path" | jq -e 'all(.[]; (.signatures // []) | length == 0)' >/dev/null; then
+    paths+=("$path")
+  fi
+done <<<"$own"
+
+if [[ ${#paths[@]} -eq 0 ]]; then
+  echo "cache-push: nothing to push — none of our own packages were built here"
   exit 0
 fi
 
-echo "cache-push: pushing $(wc -l <<<"$paths") locally-built path(s) to $CACHE_NAME"
-cachix push "$CACHE_NAME" <<<"$paths"
+printf 'cache-push: %s\n' "${paths[@]}"
+printf '%s\n' "${paths[@]}" | cachix push "$CACHE_NAME"
