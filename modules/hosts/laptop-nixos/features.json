@@ -26,7 +26,10 @@
     "openrouter-api",
     "printing",
     "hardware-health",
-    "appimage"
+    "appimage",
+    "office",
+    "media",
+    "drawing"
   ],
   "users": {
     "wiktor": [
@@ -56,6 +59,9 @@
     ]
   },
   "onDemand": [
-    "blender"
+    "blender",
+    "java",
+    "bruno",
+    "office"
   ]
 }

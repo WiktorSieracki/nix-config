@@ -14,6 +14,21 @@
   it; the user's `systemd-tmpfiles-clean.timer` drops links older than 30 days.
 - A second start costs about 5 ms (measured with LMMS: 18 ms against 13 ms).
 
+- A started program finds the real package first on `PATH`, so `latexmk` runs the
+  real `pdflatex`, and commands without a stub are there as well.
+
+## What is on demand, and what is not (2026-12-24, #123)
+
+Large and rarely opened: Blender, LaTeX, Java, LibreOffice, Bruno, Zed, Modrinth,
+LMMS. Tried for real before the change: `javac`, `gradle`, `libreoffice
+--convert-to pdf` and `latexmk -pdf`, each from an empty state.
+
+- **Ollama stays installed**: it is a service, and it is in use.
+- **The Android SDK stays installed**: the T3 Code server reads its files, not
+  its commands, to see whether a phone can be connected.
+- T3 Code, VS Code, Brave, Discord, Spotify and Bitwarden are used daily.
+- With Java on demand there is no `JAVA_HOME`; tools find `java` on `PATH`.
+
 ## Limits
 
 - **No stubs in images.** The `iso` and `vm` hosts, the sandbox and NixOS tests

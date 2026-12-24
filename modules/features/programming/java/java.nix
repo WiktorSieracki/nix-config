@@ -1,17 +1,22 @@
 {
-  flake.modules.nixos.java = {pkgs, ...}: {
-    environment.sessionVariables = {
-      JAVA_HOME = "${pkgs.zulu25}";
+  flake.modules.nixos.java = {
+    pkgs,
+    lib,
+    onDemand,
+    ...
+  }: let
+    toolchain = onDemand "java" (pkgs.symlinkJoin {
+      name = "java-toolchain";
+      paths = [pkgs.zulu25 pkgs.gradle_9];
+    });
+  in {
+    environment = {
+      systemPackages = [toolchain];
+      # On demand there is no JDK to point at; tools fall back to `java` on PATH.
+      sessionVariables = lib.mkIf (!(toolchain ? onDemand)) {
+        JAVA_HOME = "${pkgs.zulu25}";
+      };
     };
-
-    programs.java = {
-      enable = true;
-      package = pkgs.zulu25;
-    };
-
-    environment.systemPackages = with pkgs; [
-      gradle_9
-    ];
   };
 
   # Pure system feature: zulu25 JDK + gradle on PATH, no user config.
@@ -19,6 +24,7 @@
     requires = [];
     kind = "cli";
     provides.systemBins = ["java" "gradle"];
+    onDemand.commands = ["javac" "jar" "javadoc" "javap" "jshell" "keytool" "jps" "jstack" "jcmd"];
   };
 
   # feature test: `provides` covers PATH; the version calls are the smoke that a

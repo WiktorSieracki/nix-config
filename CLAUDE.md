@@ -140,13 +140,15 @@ but replaces its package with a stub that downloads it on first start
 `onDemand` (icon + launcher entry) *and* its module passes the package through
 the `onDemand` module argument: `home.packages = [(onDemand "blender" pkg)]`.
 The loader rejects everything else. `nix eval .#onDemandPackages.<host>` lists
-what a host downloads. Details: `modules/on-demand/notes.md`.
+what a host downloads. Terminal programs work too (`latex`, `java`): list no
+launcher entry. A project that needs a toolchain of its own version should bring
+it: `nix flake init -t <this repo>#latex` or `#java`. Details: `modules/on-demand/notes.md`.
 
 ### Hosts
 
 | Host           | Key extras                                                                                  |
 | -------------- | ------------------------------------------------------------------------------------------- |
-| `desktopNixos` | NVIDIA GPU, mouse, latex, ollama, obsidian, waydroid, zeditor, Handy, t3code (with a phone over adb), todoist, a second `work` account |
+| `desktopNixos` | NVIDIA GPU, mouse, latex (on demand), ollama, obsidian, waydroid, zeditor, Handy, t3code (with a phone over adb), todoist, a second `work` account |
 | `laptopNixos`  | Eduroam WiFi, pstack; omits nvidia/mouse/latex/ollama/obsidian/waydroid/zeditor/handy/t3code/todoist |
 | `vpsNixos`     | Headless cloud VPS: t3code-server + agents over Tailscale, todoist-cli, disko layout, installed with nixos-anywhere (see `modules/hosts/vps-nixos/notes.md`) |
 
