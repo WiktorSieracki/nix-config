@@ -40,15 +40,21 @@ starts without a GPU, and `niri` launched as a program crashes.
 package installed by `programs.niri.enable`). Full compositor smoke tests need
 `virtio-vga-gl` and are done manually by a human (the `vm` host).
 
-## Gotcha: myNiri depends on niriBinds and myNoctalia
+## niri is built per host, from the enabled features (2026-12-24)
 
-**Symptom**: evaluating the niri feature requires `flake.niriBinds` and
-`self'.packages.myNoctalia` to be defined.
-**Cause**: perSystem in niri.nix builds `myNiri` via wrapper-modules, which merges
-all `flake.niriBinds` and embeds the path to myNoctalia.
-**Fix**: featureMeta.niri has `requires = []` — both attributes are available
-through the flake-parts merge (niriBinds from many files, myNoctalia from
-noctalia.nix) and need no explicit `requires`.
+There is no `packages.myNiri` any more. `niri.nix` builds the wrapped package
+inside the NixOS module from `enabledFeatures` (a module argument set by
+`loadHost` and `mkFeatureTest`) and keeps only contributions whose owner — the
+part of the attribute name before `/`, e.g. `"niri/scratchpad"` → `niri` — is
+enabled. Before, one package for everybody put the binds and the programs of
+disabled features on every host.
+
+**Gotcha**: name a new `flake.niriBinds` entry after its feature. A typo would
+silently drop the binds, so `feature-coverage` rejects unknown owners.
+
+**Sizes on the day of the change** (closure, was 6.5 GiB everywhere): desktop
+6.0, laptop 5.3, vm 3.7. What is left is mostly what the always-present binds
+start (noctalia, firefox, nautilus, ghostty) and is on those hosts anyway.
 
 ## Gotcha: ScreenCast portal must be gnome, not wlr (2026-08-06)
 

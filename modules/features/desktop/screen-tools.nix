@@ -17,7 +17,7 @@
     };
   };
 
-  flake.niriBinds.screenTools = {
+  flake.niriBinds."niri/screen-tools" = {
     pkgs,
     lib,
   }: let

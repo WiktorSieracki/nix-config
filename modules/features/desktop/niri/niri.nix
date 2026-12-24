@@ -5,56 +5,21 @@
   ...
 }: let
   terminal = config.flake.meta.programs.terminal;
-in {
-  flake.modules.nixos.niri = {pkgs, ...}: {
-    programs.niri = {
-      enable = true;
-      package = self.packages.${pkgs.stdenv.hostPlatform.system}.myNiri;
-    };
 
-    xdg.portal = {
-      enable = true;
-      extraPortals = with pkgs; [
-        xdg-desktop-portal-wlr
-        xdg-desktop-portal-gtk
-        xdg-desktop-portal-gnome
-      ];
-      config.niri = {
-        # Screenshot stays on wlr: it grabs without an interactive picker.
-        "org.freedesktop.impl.portal.Screenshot" = ["wlr"];
-        # ScreenCast must be gnome. niri implements the org.gnome.Mutter.ScreenCast
-        # D-Bus API that xdg-desktop-portal-gnome drives; xdg-desktop-portal-wlr
-        # hands out a stream that never advances past its first frame, which is
-        # what makes Discord/Firefox screen shares look like a still image.
-        # See notes.md.
-        "org.freedesktop.impl.portal.ScreenCast" = ["gnome"];
-      };
-    };
-
-    # niri's `Print` screenshot action puts the PNG on the Wayland clipboard,
-    # but only Wayland-native apps can read it back through the protocol.
-    # Terminal programs shell out instead: Claude Code runs
-    # `wl-paste --type image/png` (falling back to `xclip`), so without
-    # wl-clipboard on PATH an image paste silently yields an empty clipboard.
-    environment.systemPackages = [pkgs.wl-clipboard];
-  };
-
-  perSystem = {
-    pkgs,
-    lib,
-    self',
-    ...
-  }: let
-    extraBinds =
-      lib.foldl' (acc: fn: acc // fn {inherit pkgs lib;}) {}
-      (builtins.attrValues config.flake.niriBinds);
-    extraWindowRules =
+  mkNiri = pkgs: features: let
+    inherit (pkgs) lib;
+    own = self.packages.${pkgs.stdenv.hostPlatform.system};
+    # Contributions are named after their feature: `spotify`, or
+    # `desktop/nautilus` when a feature has several (see niri-binds.nix).
+    contributions = all:
       map (fn: fn {inherit pkgs lib;})
-      (builtins.attrValues config.flake.niriWindowRules);
-    extraSpawnAtStartup =
-      map (fn: fn {inherit pkgs lib;})
-      (builtins.attrValues config.flake.niriSpawnAtStartup);
-    noctaliaCall = command: "${lib.getExe self'.packages.noctalia-ipc} call ${command}";
+      (builtins.attrValues (lib.filterAttrs
+        (name: _: builtins.elem (lib.head (lib.splitString "/" name)) features)
+        all));
+    extraBinds = lib.foldl' (acc: binds: acc // binds) {} (contributions config.flake.niriBinds);
+    extraWindowRules = contributions config.flake.niriWindowRules;
+    extraSpawnAtStartup = contributions config.flake.niriSpawnAtStartup;
+    noctaliaCall = command: "${lib.getExe own.noctalia-ipc} call ${command}";
     # A floating terminal with a filterable list; the key that opens it closes it.
     # --no-sort keeps the order of importance while filtering. foot instead of the
     # default terminal, because it opens about 5 times faster (notes.md); it takes
@@ -96,13 +61,13 @@ in {
       props."allow-when-locked" = true;
       content."spawn-sh" = noctaliaCall command;
     };
-  in {
-    packages.myNiri = inputs.wrapper-modules.wrappers.niri.wrap {
+  in
+    inputs.wrapper-modules.wrappers.niri.wrap {
       inherit pkgs;
       settings = {
         spawn-at-startup =
           [
-            (lib.getExe self'.packages.myNoctalia)
+            (lib.getExe own.myNoctalia)
             "${pkgs.writeShellScript "ghostty-server" "exec ${lib.getExe pkgs.${terminal}} --gtk-single-instance=true --initial-window=false"}"
           ]
           ++ extraSpawnAtStartup;
@@ -349,6 +314,44 @@ in {
           binds;
       };
     };
+in {
+  flake.modules.nixos.niri = {
+    pkgs,
+    enabledFeatures,
+    ...
+  }: {
+    programs.niri = {
+      enable = true;
+      # Built for this host: binds, autostart and window rules of a feature are
+      # in it only when the host enables that feature.
+      package = mkNiri pkgs enabledFeatures;
+    };
+
+    xdg.portal = {
+      enable = true;
+      extraPortals = with pkgs; [
+        xdg-desktop-portal-wlr
+        xdg-desktop-portal-gtk
+        xdg-desktop-portal-gnome
+      ];
+      config.niri = {
+        # Screenshot stays on wlr: it grabs without an interactive picker.
+        "org.freedesktop.impl.portal.Screenshot" = ["wlr"];
+        # ScreenCast must be gnome. niri implements the org.gnome.Mutter.ScreenCast
+        # D-Bus API that xdg-desktop-portal-gnome drives; xdg-desktop-portal-wlr
+        # hands out a stream that never advances past its first frame, which is
+        # what makes Discord/Firefox screen shares look like a still image.
+        # See notes.md.
+        "org.freedesktop.impl.portal.ScreenCast" = ["gnome"];
+      };
+    };
+
+    # niri's `Print` screenshot action puts the PNG on the Wayland clipboard,
+    # but only Wayland-native apps can read it back through the protocol.
+    # Terminal programs shell out instead: Claude Code runs
+    # `wl-paste --type image/png` (falling back to `xclip`), so without
+    # wl-clipboard on PATH an image paste silently yields an empty clipboard.
+    environment.systemPackages = [pkgs.wl-clipboard];
   };
 
   # Wayland compositor. kind `gui`: niri binary on PATH + Wayland session
@@ -369,6 +372,13 @@ in {
   # the portal routing on top.
   flake.featureTests.niri = {
     testScript = ''
+      # Nothing of a feature this machine does not enable: its package would be
+      # part of every niri system, and its key would open a program nobody chose.
+      niri = machine.succeed("readlink -f $(command -v niri)").strip()
+      closure = machine.succeed(f"nix-store -qR {niri}")
+      for app in ["discord", "spotify", "todoist", "teams-for-linux", "handy", "localsend", "nautilus"]:
+          assert f"-{app}-" not in closure, f"niri brings {app}"
+
       # ScreenCast routed anywhere but gnome yields a frozen first frame on
       # niri, so pin the portal routing that makes screen sharing live.
       machine.succeed(

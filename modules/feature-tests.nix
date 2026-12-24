@@ -255,7 +255,10 @@
               # `hostUsers ? {}` does NOT kick in — the module system always
               # queries _module.args for non-standard args.)
               (config.flake.onDemandLib.moduleArg [])
-              {_module.args.hostUsers = lib.optionalAttrs hasHm {tester = enabled;};}
+              {
+                _module.args.hostUsers = lib.optionalAttrs hasHm {tester = enabled;};
+                _module.args.enabledFeatures = enabled;
+              }
             ]
             # A user's systemd instance only exists while the account has a
             # session, and nobody logs in to a headless VM. Lingering is the
@@ -347,6 +350,11 @@
         ++ map (f: "  feature '${f}' declares featureMeta.${f}.onDemand but no systemBins/userBins for the stub to replace")
         (lib.filter (f: meta.${f}.onDemand != null && !(declares f ["systemBins" "userBins"])) metaNames);
 
+      # A misspelled owner would silently drop the key or the window rule.
+      niriOwners =
+        lib.unique (map (name: lib.head (lib.splitString "/" name))
+          (lib.concatMap lib.attrNames [config.flake.niriBinds config.flake.niriWindowRules config.flake.niriSpawnAtStartup]));
+
       problems =
         map (f: "  feature '${f}' has featureMeta but no feature test (featureTests entry)") (lib.subtractLists testNames metaNames)
         ++ map (f: "  feature '${f}' has a feature test but no featureMeta") (lib.subtractLists metaNames testNames)
@@ -367,6 +375,8 @@
         (lib.filter
           (f: !(builtins.elem f desktopStack) && !(builtins.elem "desktop" (reqClosure f)))
           (lib.filter (f: (meta.${f}.kind or null) == "gui") metaNames))
+        ++ map (n: "  a niri bind, window rule or autostart entry is named after '${n}', which is not a real feature")
+        (lib.filter (n: !(builtins.elem n featureNames)) niriOwners)
         ++ rigorProblems;
 
       # Generate one check per registered feature test: checks.feature-<name>.
