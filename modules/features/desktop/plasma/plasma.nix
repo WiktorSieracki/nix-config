@@ -45,7 +45,8 @@ in {
               main-agent = {
                 name = "Main agent in nix-config";
                 key = "Meta+C";
-                command = "sh -c '${lib.getExe pkgs.${terminal}} --working-directory=$HOME/.config/nix-config -e main-agent'";
+                # A desktop entry's Exec line cannot expand $HOME.
+                command = "${pkgs.writeShellScript "main-agent-window" ''exec ${lib.getExe pkgs.${terminal}} --working-directory="$HOME/.config/nix-config" -e main-agent''}";
               };
             };
         };
@@ -64,12 +65,17 @@ in {
 
   # feature test: `provides` finds the session; the script proves that this is a
   # desktop without niri, the reason this feature exists.
-  flake.featureTests.plasma.testScript = ''
-    machine.succeed(
-        "test -e $(grep -hoP '(?<=^SessionDir=).*wayland-sessions' /etc/sddm.conf.d/*.conf)/plasma.desktop"
-    )
-    closure = machine.succeed("nix-store -qR /run/current-system")
-    for name in ["niri-", "noctalia"]:
-        assert name not in closure, f"plasma brings {name}"
-  '';
+  flake.featureTests.plasma = {
+    # An account, so that the shortcuts are built and activated too.
+    extraHmModules = [{}];
+    testScript = ''
+      machine.succeed(
+          "test -e $(grep -hoP '(?<=^SessionDir=).*wayland-sessions' /etc/sddm.conf.d/*.conf)/plasma.desktop"
+      )
+      closure = machine.succeed("nix-store -qR /run/current-system")
+      for name in ["niri-", "noctalia"]:
+          assert name not in closure, f"plasma brings {name}"
+      machine.succeed("grep -q 'Meta+Return' /home/tester/.config/kglobalshortcutsrc")
+    '';
+  };
 }

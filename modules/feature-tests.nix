@@ -234,7 +234,7 @@
       # some account's systemd instance, and `tester` is that account.
       hasHm = lib.any (m: (config.flake.modules.homeManager or {}) ? ${m}) enabled;
       declared = key: provides.${key} or [];
-      needsTester = hasHm || declared "userUnits" != [] || launch != null;
+      needsTester = hasHm || declared "userUnits" != [] || launch != null || extraHmModules != [];
       # The module itself is always there, as on every host: system features may
       # add settings for all accounts (`desktop` does, for the cursor).
       hmWiring =
