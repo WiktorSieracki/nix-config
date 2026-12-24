@@ -12,7 +12,7 @@
   # `requires` sops). runtimeUntestable: the payoff — typing into a focused
   # window using a decrypted secret — can't be exercised in a headless VM.
   flake.featureMeta.personal-snippets = {
-    requires = ["desktop" "sops"];
+    requires = ["niri" "sops"];
     kind = "gui";
     runtimeUntestable = true;
     # This feature contributes keybinds, not packages — `niri` on PATH is the

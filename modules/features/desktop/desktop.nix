@@ -1,12 +1,21 @@
 {
+  config,
+  lib,
+  ...
+}: {
   # Graphical-session layer extracted from the old `nixos` base bucket so that
   # `core` (the slimmed `flake.modules.nixos.nixos`) stays truly minimal. This
   # makes the modularity litmus test real: a `cli`/`service` feature's feature test runs
   # on `core` alone, so if it secretly needed the niri desktop the test fails.
   #
-  # Hosts that want a GUI enable "desktop"; it `requires` "niri" (the compositor
-  # that `defaultSession` points at) — the loader hard-fails otherwise.
-  flake.modules.nixos.desktop = {pkgs, ...}: {
+  # It knows no session: greeter, sound, files and the terminal work the same
+  # under each. What draws the windows is a feature with `session = true`
+  # (`niri`, `plasma`); the loader hard-fails when `desktop` comes without one.
+  flake.modules.nixos.desktop = {
+    pkgs,
+    lib,
+    ...
+  }: {
     services.xserver.enable = true;
     # SDDM (Qt6, Wayland greeter) instead of stock GDM, left on its native
     # NixOS look: `theme` stays at the module default ("") so the greeter is the
@@ -14,7 +23,8 @@
     # `sddm-theme` feature.
     services.displayManager.sddm = {
       enable = true;
-      package = pkgs.kdePackages.sddm;
+      # The Plasma module sets the same package.
+      package = lib.mkDefault pkgs.kdePackages.sddm;
       wayland.enable = true;
       # The default greeter compositor (weston) starts on NVIDIA but the mouse
       # is dead on the greeter; kwin handles it correctly.
@@ -28,9 +38,7 @@
         CursorSize = 24;
       };
     };
-    services.displayManager.defaultSession = "niri";
-
-    # What a person at the machine needs; noctalia's bar reads all three.
+    # What a person at the machine needs; the bar of either session reads all three.
     hardware.bluetooth.enable = true;
     services.power-profiles-daemon.enable = true;
     services.upower.enable = true;
@@ -61,18 +69,17 @@
   };
 
   flake.featureMeta.desktop = {
-    requires = ["niri"];
+    requires = [];
     kind = "service";
     provides = {
       units = ["display-manager.service"];
-      systemBins = ["niri"];
       files = ["/run/current-system/sw/share/icons/Bibata-Modern-Ice/cursors/left_ptr"];
     };
   };
 
   # feature test: the desktop layer is present (display-manager exists — the opposite of
   # core-smoke), it's SDDM on its native theme (no wallpaper — the skin lives in
-  # the opt-in `sddm-theme` feature), and the niri session it points at is installed.
+  # the opt-in `sddm-theme` feature).
   flake.featureTests.desktop = {
     testScript = ''
       machine.succeed("systemctl cat display-manager.service | grep -qi sddm")
@@ -88,5 +95,47 @@
       machine.succeed("test -e /run/current-system/sw/share/applications/org.gnome.Nautilus.desktop")
       machine.succeed("grep -qx 'application/pdf=org.gnome.Evince.desktop' /etc/xdg/mimeapps.list")
     '';
+  };
+
+  # The loader's half of "knows no session": a desktop needs one, and a feature
+  # tied to niri says so.
+  perSystem = {pkgs, ...}: {
+    checks.sessions-eval = let
+      accepts = system: user:
+        (builtins.tryEval (builtins.length (config.flake.lib.loadHost config {
+          system = ["desktop" "tailscale"] ++ system;
+          users.wiktor = user;
+        })))
+        .success;
+      wrong = lib.filter (c: accepts c.system c.user != c.ok) [
+        {
+          system = [];
+          user = [];
+          ok = false;
+        }
+        {
+          system = ["niri"];
+          user = ["tailnet-devices"];
+          ok = true;
+        }
+        {
+          system = ["plasma"];
+          user = ["firefox"];
+          ok = true;
+        }
+        {
+          system = ["niri" "plasma"];
+          user = ["tailnet-devices"];
+          ok = true;
+        }
+        {
+          system = ["plasma"];
+          user = ["tailnet-devices"];
+          ok = false;
+        }
+      ];
+    in
+      lib.throwIf (wrong != []) "loadHost misjudged desktop sessions: ${builtins.toJSON wrong}"
+      (pkgs.runCommand "sessions-eval-ok" {} "echo ok > $out");
   };
 }
