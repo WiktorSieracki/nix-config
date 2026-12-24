@@ -242,6 +242,8 @@ in {
             # Lets a feature's NixOS part know which accounts enable it (e.g.
             # git renders one sops email template per user that lists it).
             _module.args.hostUsers = users;
+            # Every feature of this host, whoever enables it (niri's config).
+            _module.args.enabledFeatures = allFeatures;
           }
         ]
         ++ userModules);

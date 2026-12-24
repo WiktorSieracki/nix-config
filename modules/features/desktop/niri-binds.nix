@@ -1,4 +1,7 @@
 {lib, ...}: {
+  # What a feature adds to the niri session. The attribute name says whose it is:
+  # the feature's name, or `<feature>/<what>` when one feature adds several. Only
+  # contributions of features the host enables get into its niri config.
   options.flake.niriBinds = lib.mkOption {
     type = lib.types.attrsOf lib.types.anything;
     default = {};

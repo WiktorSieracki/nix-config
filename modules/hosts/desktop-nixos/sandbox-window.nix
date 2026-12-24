@@ -15,7 +15,7 @@
   # `-name nix-sandbox` (and the matching SDL_VIDEO_WAYLAND_WMCLASS) in the
   # sandbox runner is what makes this window identifiable — matching on "qemu"
   # would also catch any other VM you happen to be running.
-  flake.niriWindowRules.sandbox = _: {
+  flake.niriWindowRules."niri/sandbox" = _: {
     matches = [
       {app-id = "^nix-sandbox$";}
       {title = "^nix-sandbox";}

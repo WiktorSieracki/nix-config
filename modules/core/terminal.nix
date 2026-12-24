@@ -1,5 +1,5 @@
 {config, ...}: {
-  flake.niriBinds.terminal = {
+  flake.niriBinds."niri/terminal" = {
     pkgs,
     lib,
   }: {
