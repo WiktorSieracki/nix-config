@@ -258,7 +258,12 @@
                 --target-host root@127.0.0.1
 
             echo "sandbox: restarting the graphical session so it matches the new generation…"
-            guest_root systemctl restart display-manager
+            # Restarting the display manager alone can leave the old niri running
+            # in tester's session, still with the old config.
+            guest_root systemctl stop display-manager
+            guest_root loginctl terminate-user tester
+            sleep 2
+            guest_root systemctl start display-manager
             wait_for_session
             echo "sandbox: deployed — '$feature' is now installed (green state expected)"
             ;;

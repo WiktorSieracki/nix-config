@@ -85,6 +85,20 @@ somebody opens — a service has to be there before anyone asks for it. An opene
 program stays for a month after its last start.
 _Avoid_: lazy, deferred, optional.
 
+**Bundle** (`@<name>` in features.json, `flake.bundles`):
+A named group of **features**: `@base` (the starting point of every machine),
+`@base-desktop` (a screen on top of it), `@workstation` (what Wiktor's own
+machines share), `@catalogue` (every program that can be **On demand**). The list
+it stands in decides which part it brings: `system`, an account's list, or
+`onDemand`. The loader replaces it by its features before anything else looks.
+_Avoid_: profile (that is a host built from bundles only), group, role.
+
+**Main agent** (`meta.programs.agent`, feature `main-agent`):
+The one coding agent every machine has, chosen like the default browser. The
+command `main-agent` and `Mod+C` open it; it gets the shared instructions
+(`AI/AGENTS.md`). Other agents stay ordinary features next to it.
+_Avoid_: assistant, default AI.
+
 **Core** (floor):
 The irreducible minimum of the system, present in *every* feature test and every
 "ambient" host (boot, nix, network, locale, nix-ld) — what remains after the

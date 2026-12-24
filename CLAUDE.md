@@ -135,6 +135,20 @@ for the full model; the harness lives in `modules/feature-tests.nix`. Key pieces
   Reproducible bugs belong in the feature test as assertions; `notes.md` holds only what
   can't be encoded in a test.
 
+### Bundles and the main agent
+
+Lists in `features.json` may hold `"@<bundle>"` next to feature names
+(`modules/hosts/bundles.nix`): `@base`, `@base-desktop`, `@workstation`,
+`@catalogue`. A bundle goes into `system` *and* into the account's list; each
+place brings its own part. The order of names does not matter: the loader sorts
+them. `flake.hostSpecs` holds the expanded lists. The profiles `base` and
+`base-desktop` (`modules/hosts/profiles/`) are built in CI against a size budget
+(`flake.budgets`); a red `system-base` names the budget.
+
+`meta.programs.agent` in `modules/meta.nix` picks the main agent (`claude-code`,
+`codex`, `antigravity` or `opencode`). What differs between them lives in
+`main-agent.nix` only.
+
 ### Programs on demand
 
 `"onDemand": ["blender"]` in a host's `features.json` keeps the feature enabled
@@ -211,6 +225,7 @@ Canonical program choices live in `modules/meta.nix`:
 | browser          | `firefox`  |
 | chromium-browser | `brave`    |
 | fileManager      | `nautilus` |
+| agent            | `claude-code` |
 
 When writing scripts or modules that need a default editor, terminal, browser, or file manager, use these values. Only deviate when a specific feature explicitly requires a different program.
 
