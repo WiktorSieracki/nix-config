@@ -34,7 +34,8 @@
       user = ["fish" "git" "ssh" "local-skills"];
     };
 
-    # A screen on top of `base`: one session, a terminal, a browser.
+    # A screen on top of `base`: one session, a terminal, a browser. For KDE
+    # Plasma see modules/features/desktop/plasma/notes.md.
     base-desktop = {
       system = ["niri" "desktop" "fonts"];
       user = ["firefox"];

@@ -122,6 +122,12 @@ for the full model; the harness lives in `modules/feature-tests.nix`. Key pieces
   floor (boot, nix, network, locale) present in every feature test and host. The graphical
   session is a separate `desktop` feature that `gui` features must `requires`, so a
   `cli` feature's feature test boots without niri and catches hidden desktop deps.
+- **sessions** — `desktop` knows no session. `niri` and `plasma` are features with
+  `featureMeta.session = true`; a host with `desktop` needs at least one, and both
+  can be installed side by side. Start a program at login with an XDG autostart
+  entry (`environment.etc."xdg/autostart/…"`), which both sessions read. What only
+  works under niri (noctalia panels) lists `niri` in `requires`; `niriBinds` and
+  `niriWindowRules` are simply ignored without it.
 - **live sandbox (Tier-1-live)** — the same minimal VM, but *booted* and driven
   by the agent instead of asserted headlessly: `modules/hosts/sandbox/`
   generates `sandbox-base` (feature absent — the red state) plus one

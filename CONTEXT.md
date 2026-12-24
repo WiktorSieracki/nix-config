@@ -109,11 +109,19 @@ _Avoid_: base (the `nixos` bag was the "base", but a fat one fused with niri —
 `core` is the deliberately slimmed layer).
 
 **Desktop** (feature):
-The graphical-session layer split out of the old base (`xserver`, `sddm`,
-`defaultSession=niri`, GUI packages). A feature of **Kind** `gui` explicitly
+What every graphical session shares: the login screen, sound, file handling, the
+terminal. It draws no windows itself, so a host with `desktop` also needs at
+least one **Session**. A feature of **Kind** `gui` explicitly
 `requires = ["desktop" ...]`. This way a `cli` feature starts on `core` alone and
 its feature test detects a hidden dependency on the desktop.
 _Avoid_: gui-base, session.
+
+**Session**:
+A feature that draws the desktop, marked `session = true` in its `featureMeta`:
+`niri` (with the noctalia bar) or `plasma`. A host may enable several; the user
+picks one at the login screen. A feature that works in one session only lists it
+in **Requires** (`tailnet-devices` requires `niri`).
+_Avoid_: desktop environment, compositor, WM.
 
 **Feature test** (Tier 1):
 Builds the **minimal** machine = the feature under test + the closure of its
