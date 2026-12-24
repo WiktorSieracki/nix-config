@@ -62,3 +62,49 @@ expect "host size without a base" "**3.0 GiB** (nothing to compare with)" "$(bas
 expect "host size against a base" "**3.0 GiB**, +1024 MiB against the target branch
 - blender: -1024 MiB
 - zed: +2048 MiB" "$(bash "$dir/host-size.sh" "$dry/new" "$dry/old")"
+
+unchanged() { # store path, release JSON
+  if bash "$dir/iso-unchanged.sh" "$1" <<<"$2"; then echo same; else echo publish; fi
+}
+# shellcheck disable=SC2016 # Markdown backticks
+release='{"body":"Commit: abc\nImage: `/nix/store/x-iso`\n","assets":[{"name":"nixos.iso"},{"name":"checksums.txt"}]}'
+expect "same ISO" same "$(unchanged /nix/store/x-iso "$release")"
+expect "another ISO" publish "$(unchanged /nix/store/y-iso "$release")"
+expect "a path that only starts the same" publish "$(unchanged /nix/store/x "$release")"
+expect "release without its file" publish "$(unchanged /nix/store/x-iso "${release/nixos.iso/nixos.iso.new}")"
+expect "no release yet" publish "$(unchanged /nix/store/x-iso '{"body":"","assets":[]}')"
+
+# A stand-in for GitHub: the release is a directory, an asset's id is its name.
+mkdir "$dry/bin" "$dry/release"
+cat >"$dry/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$RELEASE"
+last="${*: -1}"
+case "$*" in
+  "release view"*) ;;
+  "release upload"*)
+    [ -z "${FAIL_UPLOAD:-}" ] || exit 1
+    for f in "$@"; do case "$f" in *.new) cp -L "$f" . ;; esac; done ;;
+  "release edit"*) cp "$last" ../notes ;;
+  "api -X DELETE"*) rm "$(basename "$last")" ;;
+  "api -X PATCH"*) mv "$(basename "$4")" "${last#name=}" ;;
+  "api "*) for f in *; do printf '%s\t%s\n' "$f" "$f"; done ;;
+esac
+EOF
+chmod +x "$dry/bin/gh"
+publish() {
+  echo new >"$dry/image.iso"
+  PATH="$dry/bin:$PATH" RELEASE="$dry/release" GITHUB_REPOSITORY=o/r \
+    bash "$dir/publish-iso.sh" "$dry/image.iso" /nix/store/x-iso abc >/dev/null 2>&1
+}
+echo old >"$dry/release/nixos.iso"
+echo old >"$dry/release/nixos.iso.part-aa"
+if FAIL_UPLOAD=1 publish; then echo "FAIL a failed upload must fail" >&2; exit 1; fi
+expect "a failed upload keeps the old ISO" old "$(cat "$dry/release/nixos.iso")"
+publish
+expect "publishing replaces everything" "checksums.txt nixos.iso" "$(cd "$dry/release" && echo *)"
+expect "the new ISO is served" new "$(cat "$dry/release/nixos.iso")"
+expect "its checksum matches" "nixos.iso: OK" "$(cd "$dry/release" && sha256sum -c checksums.txt)"
+expect "the next run recognises it" same "$(unchanged /nix/store/x-iso \
+  "$(jq -n --rawfile body "$dry/notes" '{body: $body, assets: [{name: "nixos.iso"}, {name: "checksums.txt"}]}')")"

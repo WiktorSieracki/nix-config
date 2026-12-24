@@ -194,7 +194,8 @@ There are also two image-only hosts in `modules/hosts/{iso,vm}/`. `iso` builds a
 **minimal installer** — the `core` floor plus `nix` and `fish`, with `git` added
 directly — sized to stay under GitHub's 2 GiB release-asset limit so it ships as
 a single file. The desktop is not on the image; it is fetched at install time by
-`nixos-install --flake github:...#desktopNixos`. `vm` builds a normal installed
+`nixos-install --flake github:...#desktopNixos`. CI publishes a new
+ISO only when its store path changed (`iso.yaml`); the release notes name it. `vm` builds a normal installed
 disk image and still ships a curated desktop subset (niri + a few apps),
 excluding hardware-specific modules (nvidia/wacom/mouse) and secret-dependent
 ones (sops/git/eduroam/...) that can't activate without the real machine's SOPS
