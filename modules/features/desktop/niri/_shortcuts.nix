@@ -16,6 +16,7 @@
       name = "Essentials";
       rows = [
         (key "Mod+Space" "Launch an app")
+        (key "Mod+Shift+Space" "Menu of everything")
         (key "Mod+Return" "Open a terminal")
         (key "Mod+Shift+Return" "Show/hide the floating terminal")
         (key "Mod+W" "Close the window")

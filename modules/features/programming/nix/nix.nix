@@ -1,4 +1,27 @@
 {inputs, ...}: {
+  # Each shows what it is going to do and asks first.
+  flake.menuEntries.nix = {
+    pkgs,
+    lib,
+  }: let
+    entry = label: command: {
+      inherit label command;
+      group = "System";
+      terminal = true;
+    };
+    flake = ''"''${NH_FLAKE:-$HOME/.config/nix-config}"'';
+    rollBack = pkgs.writeShellApplication {
+      name = "roll-back";
+      runtimeInputs = [pkgs.jq];
+      text = builtins.readFile ./roll-back.sh;
+    };
+  in [
+    (entry "Update this machine from GitHub" "git -C ${flake} pull --ff-only && nh os switch --ask ${flake}")
+    (entry "Apply local changes to nix-config" "nh os switch --ask ${flake}")
+    (entry "Roll back to the previous version" (lib.getExe rollBack))
+    (entry "Clean up old versions and free space" "nh clean all --keep-since 14d --keep 5 --ask")
+  ];
+
   flake.modules.nixos.nix = {pkgs, ...}: {
     # Prebuilt nix-index database: enables nix-index (fish's command-not-found
     # hook) with it, and `comma` wrapped to use it — no local `nix-index` run.

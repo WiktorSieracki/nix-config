@@ -489,7 +489,7 @@
       # A misspelled owner would silently drop the key or the window rule.
       niriOwners =
         lib.unique (map (name: lib.head (lib.splitString "/" name))
-          (lib.concatMap lib.attrNames [config.flake.niriBinds config.flake.niriWindowRules]));
+          (lib.concatMap lib.attrNames [config.flake.niriBinds config.flake.niriWindowRules config.flake.menuEntries]));
 
       problems =
         map (f: "  feature '${f}' has featureMeta but no feature test (featureTests entry)") (lib.subtractLists testNames metaNames)
@@ -511,7 +511,7 @@
         (lib.filter
           (f: !(builtins.elem f desktopStack) && !(builtins.elem "desktop" (reqClosure f)))
           (lib.filter (f: (meta.${f}.kind or null) == "gui") metaNames))
-        ++ map (n: "  a niri bind or window rule is named after '${n}', which is not a real feature")
+        ++ map (n: "  a niri bind, window rule or menu entry is named after '${n}', which is not a real feature")
         (lib.filter (n: !(builtins.elem n featureNames)) niriOwners)
         ++ rigorProblems;
 
