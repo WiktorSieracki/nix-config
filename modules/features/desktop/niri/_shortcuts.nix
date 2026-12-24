@@ -39,7 +39,7 @@
         (key "Mod+S" "Show/hide Spotify")
         (key "Mod+T" "Show/hide Todoist")
         (key "Mod+Q" "Show/hide the calculator")
-        (key "Mod+C" "Claude Code in nix-config")
+        (key "Mod+C" "Main agent in nix-config")
         (key "Mod+A" "Claude in Firefox")
         (key "Mod+D" "Discord")
         (key "Mod+G" "Gmail")

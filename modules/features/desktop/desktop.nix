@@ -52,7 +52,6 @@
     };
 
     environment.systemPackages = with pkgs; [
-      bibata-cursors # greeter cursor (settings.Theme.CursorTheme above)
       nautilus
       qalculate-gtk
       evince

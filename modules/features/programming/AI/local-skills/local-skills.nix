@@ -12,6 +12,7 @@ in {
   # return upstream is a decision to make, not a silent shadow.
   flake.modules.homeManager.local-skills.home.file = agentSkillsLib.links {
     "create-issue" = ./create-issue;
+    "install-program" = ./install-program;
     "obsidian-vault" = ./obsidian-vault;
   };
 
@@ -26,6 +27,7 @@ in {
     # this set is small enough to assert exhaustively.
     provides.userFiles = [
       "~/.claude/skills/create-issue/SKILL.md"
+      "~/.claude/skills/install-program/SKILL.md"
       "~/.claude/skills/obsidian-vault/SKILL.md"
       "~/.agents/skills/create-issue/SKILL.md"
       "~/.gemini/skills/create-issue/SKILL.md"
