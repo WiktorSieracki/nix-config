@@ -95,7 +95,7 @@ in {
   };
 
   flake.featureMeta.todoist = {
-    requires = ["desktop" "todoist-cli"];
+    requires = ["niri" "todoist-cli"];
     kind = "gui";
     provides = {
       systemBins = ["todoist-electron"];

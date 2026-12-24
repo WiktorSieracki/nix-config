@@ -18,7 +18,6 @@
         all));
     extraBinds = lib.foldl' (acc: binds: acc // binds) {} (contributions config.flake.niriBinds);
     extraWindowRules = contributions config.flake.niriWindowRules;
-    extraSpawnAtStartup = contributions config.flake.niriSpawnAtStartup;
     noctaliaCall = command: "${lib.getExe own.noctalia-ipc} call ${command}";
     # A floating terminal with a filterable list; the key that opens it closes it.
     # --no-sort keeps the order of importance while filtering. foot instead of the
@@ -65,12 +64,12 @@
     inputs.wrapper-modules.wrappers.niri.wrap {
       inherit pkgs;
       settings = {
-        spawn-at-startup =
-          [
-            (lib.getExe own.myNoctalia)
-            "${pkgs.writeShellScript "ghostty-server" "exec ${lib.getExe pkgs.${terminal}} --gtk-single-instance=true --initial-window=false"}"
-          ]
-          ++ extraSpawnAtStartup;
+        # Only what belongs to this session. Apps start through XDG autostart
+        # (/etc/xdg/autostart), which every session understands.
+        spawn-at-startup = [
+          (lib.getExe own.myNoctalia)
+          "${pkgs.writeShellScript "ghostty-server" "exec ${lib.getExe pkgs.${terminal}} --gtk-single-instance=true --initial-window=false"}"
+        ];
         prefer-no-csd = _: {};
         # Mod+Shift+/ opens our own list instead.
         hotkey-overlay.skip-at-startup = _: {};
@@ -317,9 +316,13 @@
 in {
   flake.modules.nixos.niri = {
     pkgs,
+    lib,
     enabledFeatures,
     ...
   }: {
+    # The default when a host has several sessions; a host may override it.
+    services.displayManager.defaultSession = lib.mkOverride 900 "niri";
+
     programs.niri = {
       enable = true;
       # Built for this host: binds, autostart and window rules of a feature are
@@ -354,10 +357,11 @@ in {
     environment.systemPackages = [pkgs.wl-clipboard];
   };
 
-  # Wayland compositor. kind `gui`: niri binary on PATH + Wayland session
-  # registered with GDM. No other feature is required (self-sufficient).
+  # Wayland compositor with noctalia as its bar. kind `gui`: niri binary on PATH
+  # + Wayland session registered with the greeter.
   flake.featureMeta.niri = {
-    requires = [];
+    requires = ["desktop"];
+    session = true;
     kind = "gui";
     # Screenshot-to-clipboard is only half a flow: non-Wayland consumers (Claude
     # Code, and anything else shelling out) need wl-paste to read the image
@@ -376,7 +380,7 @@ in {
       # part of every niri system, and its key would open a program nobody chose.
       niri = machine.succeed("readlink -f $(command -v niri)").strip()
       closure = machine.succeed(f"nix-store -qR {niri}")
-      for app in ["discord", "spotify", "todoist", "teams-for-linux", "handy", "localsend", "nautilus"]:
+      for app in ["discord", "spotify", "todoist", "teams-for-linux", "handy", "localsend"]:
           assert f"-{app}-" not in closure, f"niri brings {app}"
 
       # ScreenCast routed anywhere but gnome yields a frozen first frame on

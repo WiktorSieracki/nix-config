@@ -218,6 +218,8 @@ in {
             (lib.subtractLists systemClashes (clashes (system ++ users.${u})))
         )
         logins
+        ++ lib.optional (builtins.elem "desktop" allFeatures && !(lib.any (m: (meta.${m} or {}).session or false) allFeatures))
+        "  'desktop' needs at least one session — also enable one of: ${lib.concatStringsSep ", " (lib.attrNames (lib.filterAttrs (_: m: m.session) meta))}"
         ++ map (u: "  host declares user '${u}' but flake.meta.users has no entry for it")
         (lib.filter (u: !(usersMeta ? ${u})) logins)
         ++ map (m: "  feature '${m}' has a home-manager part but is enabled in `system` — move it to a user list, or its HM half attaches to nobody")

@@ -6,7 +6,12 @@
     "Mod+Return".spawn-sh = "${lib.getExe pkgs.${config.flake.meta.programs.terminal}} --gtk-single-instance=true";
   };
 
-  flake.modules.nixos.desktop = {pkgs, ...}: {
+  flake.modules.nixos.desktop = {
+    pkgs,
+    lib,
+    enabledFeatures,
+    ...
+  }: {
     environment.systemPackages = [
       pkgs.${config.flake.meta.programs.terminal}
     ];
@@ -20,10 +25,11 @@
     # reload. Because that line is shipped here, the hook never has to write
     # into this read-only symlink. `themes/` stays a real directory
     # (home-manager only links the `config` leaf), so noctalia can write there.
+    # Without niri there is no noctalia, and ghostty would report a missing theme.
     home-manager.sharedModules = [
       {
         xdg.configFile."ghostty/config".text = ''
-          theme = noctalia
+          ${lib.optionalString (builtins.elem "niri" enabledFeatures) "theme = noctalia"}
 
           # No "Close Window? All terminal sessions will be terminated" dialog —
           # closing a surface just closes it, even with a shell/TUI still running.

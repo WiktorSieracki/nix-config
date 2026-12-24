@@ -38,6 +38,8 @@
   flake.featureTests.sddm-theme = {
     extraNixosModules = [
       {
+        # Something to log in to; the theme works with any session.
+        services.xserver.desktopManager.xterm.enable = true;
         users.users.tester = {
           isNormalUser = true;
           password = "forest";

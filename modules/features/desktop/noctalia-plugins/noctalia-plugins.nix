@@ -59,7 +59,7 @@ in {
   };
 
   flake.featureMeta.noctalia-plugins = {
-    requires = ["desktop"];
+    requires = ["niri"];
     kind = "config";
     provides = {
       systemBins = ["fd"];

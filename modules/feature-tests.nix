@@ -27,6 +27,11 @@
             default = [];
             description = "Features that may not be enabled in the same scope as this one (e.g. two skill sets shipping the same skill name); the host loader hard-fails. Declaring it on either side is enough.";
           };
+          session = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = "A graphical session the greeter can start. A host with `desktop` needs at least one.";
+          };
           runtimeUntestable = lib.mkOption {
             type = lib.types.bool;
             default = false;
@@ -229,7 +234,7 @@
       # some account's systemd instance, and `tester` is that account.
       hasHm = lib.any (m: (config.flake.modules.homeManager or {}) ? ${m}) enabled;
       declared = key: provides.${key} or [];
-      needsTester = hasHm || declared "userUnits" != [] || launch != null;
+      needsTester = hasHm || declared "userUnits" != [] || launch != null || extraHmModules != [];
       # The module itself is always there, as on every host: system features may
       # add settings for all accounts (`desktop` does, for the cursor).
       hmWiring =
@@ -484,7 +489,7 @@
       # A misspelled owner would silently drop the key or the window rule.
       niriOwners =
         lib.unique (map (name: lib.head (lib.splitString "/" name))
-          (lib.concatMap lib.attrNames [config.flake.niriBinds config.flake.niriWindowRules config.flake.niriSpawnAtStartup]));
+          (lib.concatMap lib.attrNames [config.flake.niriBinds config.flake.niriWindowRules]));
 
       problems =
         map (f: "  feature '${f}' has featureMeta but no feature test (featureTests entry)") (lib.subtractLists testNames metaNames)
@@ -506,7 +511,7 @@
         (lib.filter
           (f: !(builtins.elem f desktopStack) && !(builtins.elem "desktop" (reqClosure f)))
           (lib.filter (f: (meta.${f}.kind or null) == "gui") metaNames))
-        ++ map (n: "  a niri bind, window rule or autostart entry is named after '${n}', which is not a real feature")
+        ++ map (n: "  a niri bind or window rule is named after '${n}', which is not a real feature")
         (lib.filter (n: !(builtins.elem n featureNames)) niriOwners)
         ++ rigorProblems;
 
