@@ -228,24 +228,27 @@
       hasHm = lib.any (m: (config.flake.modules.homeManager or {}) ? ${m}) enabled;
       declared = key: provides.${key} or [];
       needsTester = hasHm || declared "userUnits" != [] || launch != null;
-      hmWiring = lib.optionals needsTester [
-        inputs.home-manager.nixosModules.home-manager
-        {
-          home-manager = {
-            backupFileExtension = "hm-bak";
-            useGlobalPkgs = true;
-            useUserPackages = true;
-          };
-        }
-        (config.flake.lib.mkHostUser {
-          login = "tester";
-          userMeta = {
-            fullName = "Test User";
-            groups = [];
-          };
-          hmModules = hmModules ++ extraHmModules;
-        })
-      ];
+      # The module itself is always there, as on every host: system features may
+      # add settings for all accounts (`desktop` does, for the cursor).
+      hmWiring =
+        [inputs.home-manager.nixosModules.home-manager]
+        ++ lib.optionals needsTester [
+          {
+            home-manager = {
+              backupFileExtension = "hm-bak";
+              useGlobalPkgs = true;
+              useUserPackages = true;
+            };
+          }
+          (config.flake.lib.mkHostUser {
+            login = "tester";
+            userMeta = {
+              fullName = "Test User";
+              groups = [];
+            };
+            hmModules = hmModules ++ extraHmModules;
+          })
+        ];
 
       # ── generated assertions ─────────────────────────────────────────────────
       # The lines every feature test used to hand-copy, derived once from `kind` +
@@ -551,6 +554,11 @@
             testScript = ''
               machine.succeed("command -v tree")
               machine.fail("systemctl cat display-manager.service")
+              # No sound, no terminal emulator: a server carries this floor too.
+              machine.fail("systemctl --global cat pipewire.service")
+              machine.fail("command -v ghostty")
+              # ...but an SSH session from Ghostty has to work.
+              machine.succeed("TERM=xterm-ghostty tput clear")
             '';
           };
 

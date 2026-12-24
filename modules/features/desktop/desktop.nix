@@ -30,6 +30,11 @@
     };
     services.displayManager.defaultSession = "niri";
 
+    # What a person at the machine needs; noctalia's bar reads all three.
+    hardware.bluetooth.enable = true;
+    services.power-profiles-daemon.enable = true;
+    services.upower.enable = true;
+
     # Removable media in Nautilus: udisks2 does the mounting over D-Bus, gvfs
     # provides the volume monitor Nautilus reads its sidebar from. Without both
     # a plugged-in USB stick is invisible in the file manager (it still shows in
