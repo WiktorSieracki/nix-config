@@ -14,9 +14,12 @@
 ## What raises no notification
 
 - Processes started by an agent in T3 Code (cgroup `app-t3code-agents.slice`).
-  Agents test unfinished things, and half of the crashes recorded in December
-  2026 came from there.
+  Agents test unfinished things: 21 of the 30 crashes recorded on the desktop
+  by 2026-12-24 came from there, all of Todoist's and Spotify's among them.
 - Other accounts and system services.
+
+An app that runs on the shared Electron package is called "electron" here; the
+journal does not say which one it was.
 
 ## What the agent gets
 
