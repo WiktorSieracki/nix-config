@@ -1,9 +1,7 @@
 {
   "system": [
-    "nix",
-    "sops",
+    "@base",
     "cachix",
-    "tailscale",
     "ssh-server",
     "pre-commit",
     "python",
@@ -15,11 +13,7 @@
   ],
   "users": {
     "wiktor": [
-      "fish",
-      "claude-code",
-      "local-skills",
-      "git",
-      "ssh",
+      "@base",
       "ssh-personal-hosts",
       "wake-desktop",
       "syncthing",

@@ -5,6 +5,9 @@
       terminal = "ghostty";
       browser = "firefox";
       chromium-browser = "brave";
+      # The main agent: the name of an agent feature (see main-agent.nix for the
+      # valid ones). Every host with the `base` bundle gets it.
+      agent = "claude-code";
       fileManager = "nautilus";
     };
 

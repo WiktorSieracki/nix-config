@@ -163,6 +163,8 @@
         };
       });
       default = {};
+      # Readers see features only, never "@<bundle>".
+      apply = lib.mapAttrs (_: config.flake.lib.expandSpec);
       description = "Per-host feature specs ({ system; users.<login>; onDemand; }), as passed to loadHost.";
     };
     featureTestLib = lib.mkOption {
