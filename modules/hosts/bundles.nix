@@ -70,6 +70,7 @@
         "blender"
         "brave"
         "bruno"
+        "crash-report"
         "discord"
         "image-viewer"
         "localsend"
