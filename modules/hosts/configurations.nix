@@ -200,7 +200,10 @@ in {
         ++ map (m: "  feature '${m}' cannot be on demand: it has no featureMeta.${m}.onDemand (services never can — they have to be there before anyone opens them)")
         (lib.filter (m: isFeature m && (meta.${m}.onDemand or null) == null) onDemand);
 
-      allFeatures = lib.unique (system ++ lib.concatLists (lib.attrValues users));
+      # Sorted, so that the order of names in features.json (or whether they come
+      # from a bundle) never changes the system.
+      canonical = names: lib.sort (a: b: a < b) (lib.unique names);
+      allFeatures = canonical (system ++ lib.concatLists (lib.attrValues users));
 
       userModules =
         map (
@@ -214,7 +217,7 @@ in {
                 # The always-on HM floor (NH_FLAKE) plus the
                 # user's own features.
                 [config.flake.modules.homeManager.homeManager]
-                ++ map (m: config.flake.modules.homeManager.${m} or {}) users.${login};
+                ++ map (m: config.flake.modules.homeManager.${m} or {}) (canonical users.${login});
             }
         )
         logins;
