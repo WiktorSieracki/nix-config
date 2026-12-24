@@ -55,3 +55,10 @@ this path will be fetched (1.0 MiB download, 4.0 MiB unpacked):
 EOF
 expect "on-demand report" "- **lmms**: 10.0 MiB download, 40.0 MiB unpacked; built locally: lmms-with-ladspa
 - **zed**: 1.0 MiB download, 4.0 MiB unpacked; built locally: nothing" "$(bash "$dir/on-demand-report.sh" "$dry")"
+
+printf '%s\n' '3221225472 zed-1.2' '1048576 small-1' >"$dry/new"
+printf '%s\n' '1073741824 zed-1.1' '1073741824 blender-5' '1048576 small-1' >"$dry/old"
+expect "host size without a base" "**3.0 GiB** (nothing to compare with)" "$(bash "$dir/host-size.sh" "$dry/new")"
+expect "host size against a base" "**3.0 GiB**, +1024 MiB against the target branch
+- blender: -1024 MiB
+- zed: +2048 MiB" "$(bash "$dir/host-size.sh" "$dry/new" "$dry/old")"

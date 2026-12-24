@@ -106,6 +106,13 @@ for the full model; the harness lives in `modules/feature-tests.nix`. Key pieces
   one in a host's `features.json` puts its test back in CI.
   They run on the pull request, one runner per check, and only the ones whose
   result is not in Cachix yet. `main` requires the summary job `ci-ok`.
+- **`system-<host>` checks** — the full system of each real host, built in CI
+  (only when it changed), with its size and the change against the target branch
+  in the job summary. Do not build them locally for a check: tens of GiB.
+- **Binary cache** — `wiktor-nixos.cachix.org` is public. Only test results and
+  the packages registered in `flake.cachePackages` go there; that option takes a
+  package only with an explicit free `meta.license`. Register what we compile
+  ourselves and no public cache has.
 - **`feature-coverage`** — an eval-time check that **fails** if any feature module
   lacks `featureMeta` or a feature test, so coverage can't silently regress.
 - **`core` vs `desktop`** — `flake.modules.nixos.nixos` is the irreducible `core`

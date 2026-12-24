@@ -86,7 +86,10 @@
           fi'
       '';
 
-      meta.mainProgram = "agent-workspace-linux";
+      meta = {
+        mainProgram = "agent-workspace-linux";
+        license = lib.licenses.mit;
+      };
     };
   # The bar plugin's only way in: status as compact JSON, a preview frame, the
   # live control mode, stop and the full viewer. A script rather than QML file
@@ -238,6 +241,8 @@ in {
   # Registers itself with Claude Code. Not `desktop`: the hidden workspace is
   # its own Xvfb display, so the whole loop (start, launch, act, screenshot)
   # runs in a headless VM — which is exactly what the test exercises.
+  flake.cachePackages.agent-workspace-linux = package;
+
   flake.featureMeta.agent-workspace-linux = {
     requires = ["claude-code"];
     kind = "cli";

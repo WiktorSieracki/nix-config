@@ -409,6 +409,12 @@ in {
     };
   };
 
+  # `t3` itself would pull claude-code, which is unfree, into the cache.
+  flake.cachePackages = {
+    t3code = t3codeUnwrappedFor;
+    t3code-resource-monitor = pkgs: (t3codeFor pkgs).resourceMonitor;
+  };
+
   flake.featureMeta.t3code = {
     # The app is paired to *this* host's unit, and takes its icon from the CLI
     # package `t3code-server` installs, so the server belongs on the same host.
