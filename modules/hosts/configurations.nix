@@ -211,7 +211,7 @@ in {
               sopsAvailable = builtins.elem "sops" system;
               inherit onDemand;
               hmModules =
-                # The always-on HM floor (cursor/ghostty theme, …) plus the
+                # The always-on HM floor (NH_FLAKE) plus the
                 # user's own features.
                 [config.flake.modules.homeManager.homeManager]
                 ++ map (m: config.flake.modules.homeManager.${m} or {}) users.${login};
