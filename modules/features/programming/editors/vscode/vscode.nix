@@ -154,6 +154,10 @@
   # module now guards `pkgs.nix4vscode.forVscode` with `pkgs ? nix4vscode`, so
   # when the overlay is absent extensions gracefully fall back to [].
   flake.featureTests.vscode = {
+    launch = {
+      command = "code";
+      window = "code";
+    };
     extraNixosModules = [
       ({lib, ...}: {
         nixpkgs.overlays = lib.mkForce [];

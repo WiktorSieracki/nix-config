@@ -145,6 +145,10 @@
   # fixed-output derivations — stub them out in the feature test to avoid
   # marketplace network deps at test-build time.
   flake.featureTests.firefox = {
+    launch = {
+      command = "firefox";
+      window = "firefox";
+    };
     extraHmModules = [
       ({lib, ...}: {
         programs.firefox.profiles.wiktor.extensions.packages = lib.mkForce [];

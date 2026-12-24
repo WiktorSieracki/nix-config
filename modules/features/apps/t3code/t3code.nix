@@ -433,6 +433,10 @@ in {
   # `useUserPackages` it lands in the account's profile — a path that carries the
   # login and therefore can't be written as a static declaration.
   flake.featureTests.t3code = {
+    launch = {
+      command = "t3code-desktop";
+      window = "com.t3tools.T3Code";
+    };
     # The same Electron the package runs on (nixpkgs' default `electron`), and
     # jq to read back the app's settings file.
     extraNixosModules = [({pkgs, ...}: {environment.systemPackages = [pkgs.electron pkgs.jq];})];

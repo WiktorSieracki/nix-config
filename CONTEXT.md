@@ -102,11 +102,16 @@ its feature test detects a hidden dependency on the desktop.
 _Avoid_: gui-base, session.
 
 **Feature test** (Tier 1):
-A headless `nixosTest` that builds the **minimal** VM = the feature under test +
-the closure of its **Requires**, and asserts the feature "works" at the rigor
-level of its **Kind**. Most of it is generated from **Provides**; the registered
+Builds the **minimal** machine = the feature under test + the closure of its
+**Requires**, and asserts the feature "works" at the rigor level of its
+**Kind**. It runs at the cheapest *level* that can prove what is declared, and
+nobody chooses it by hand: **build** (only binaries and files: the machine is
+built and searched, nothing boots), **boot** (units, ports or a `testScript`: a
+headless `nixosTest`), and the opt-in **launch** (`launch = { command; window;
+}`, for the few apps opened every day: the VM starts the app in a headless
+compositor and the app has to open its window and keep it). Most of it is generated from **Provides**; the registered
 spec (`flake.featureTests.<name>`) carries only the remainder — an extra
-`testScript`, `extraNixosModules`, `extraHmModules` — and may legitimately be
+`testScript`, `extraNixosModules`, `extraHmModules`, `launch` — and may legitimately be
 empty (`{}`). Mandatory for *every* feature (CI fails without it) — even
 a trivial feature with a single `systemPackage` must prove its binary runs. It
 fails when a feature has an undeclared dependency → it forces modularity

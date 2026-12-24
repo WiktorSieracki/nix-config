@@ -94,10 +94,13 @@ for the full model; the harness lives in `modules/feature-tests.nix`. Key pieces
   must be declared — a `cli`/`gui` feature needs a binary, a `service` needs a
   unit (`units`, or `userUnits` when it runs in the user's systemd instance) —
   and `feature-coverage` fails the build otherwise.
-- **feature test** — every feature ships a mandatory headless `nixosTest`, registered
+- **feature test** — every feature ships a mandatory test, registered
   under `flake.featureTests.<name>` and built via `flake.featureTestLib.mkFeatureTest`. It builds a
-  minimal VM = `core` floor + the feature + the transitive closure of its
-  `requires`, then asserts the feature works. The registered spec may be `{}`
+  minimal machine = `core` floor + the feature + the transitive closure of its
+  `requires`, then asserts the feature works. A feature that declares only
+  binaries and files is checked without booting a VM; units, ports or a
+  `testScript` boot one; `launch = { command; window; }` also starts the app and
+  waits for its window (`t3code`, `firefox`, `vscode`). The registered spec may be `{}`
   when `provides` already says everything. Exposed as
   `checks.<system>.feature-<name>`.
 - **CI check set** — CI builds `legacyPackages.<system>.ciChecks`: every check
