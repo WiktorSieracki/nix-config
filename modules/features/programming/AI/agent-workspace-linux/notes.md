@@ -72,3 +72,6 @@ workspace, and a rule that never steals focus also never shows anything). Now:
 - Since 0.6.6 a workspace in which nothing has run for 30 minutes stops, so the
   bar capsule can disappear by itself. `AGENT_WORKSPACE_EMPTY_TIMEOUT_SECONDS=0`
   turns that off.
+- Since 0.6.5 the pinned gpui needs Rust 1.100. With nixpkgs' default 1.99 the
+  build stops at "use of unstable library feature `drop_guard`", so the package
+  is built with `rustPackages_1_100`.

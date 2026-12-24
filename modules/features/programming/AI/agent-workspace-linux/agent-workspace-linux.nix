@@ -47,7 +47,9 @@
       xorg.libXrandr
     ];
   in
-    pkgs.rustPlatform.buildRustPackage {
+    # gpui needs Rust 1.100 (`drop_guard`); nixpkgs still defaults to 1.99. Back
+    # to plain `rustPlatform` once the default is 1.100 or newer.
+    pkgs.rustPackages_1_100.rustPlatform.buildRustPackage {
       pname = "agent-workspace-linux";
       version = "0.8.0";
       src = src pkgs;
