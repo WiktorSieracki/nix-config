@@ -63,5 +63,6 @@ an open PR with the reason written on it; and Todoist says what the user has to 
 
 ## Waiting for CI
 
-Full tests take a while. Use the T3 pull request watch and end the turn; do not
-poll. When woken, check the state of the head commit yourself before merging.
+A run takes 3 to 15 minutes, and longer after a nixpkgs bump, when little is
+cached. Use the T3 pull request watch and end the turn; do not poll. When woken,
+check that `ci-ok` is green for the exact head commit before merging.
