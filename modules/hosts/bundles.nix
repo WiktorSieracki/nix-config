@@ -28,10 +28,10 @@
 
   config.flake.bundles = {
     # The starting point of every machine, with or without a screen: shell, git,
-    # network and one agent in the terminal.
+    # network and one agent in the terminal (which one: main-agent.nix adds it).
     base = {
       system = ["nix" "sops" "tailscale"];
-      user = ["fish" "git" "ssh" "local-skills" config.flake.meta.programs.agent];
+      user = ["fish" "git" "ssh" "local-skills"];
     };
 
     # A screen on top of `base`: one session, a terminal, a browser.

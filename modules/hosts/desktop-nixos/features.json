@@ -19,6 +19,7 @@
       "@base",
       "@base-desktop",
       "@workstation",
+      "claude-code",
       "syncthing",
       "zeditor",
       "claude-agent-acp",

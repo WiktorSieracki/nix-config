@@ -12,6 +12,7 @@
       "@base",
       "@base-desktop",
       "@workstation",
+      "claude-code",
       "pstack",
       "wake-desktop"
     ]
