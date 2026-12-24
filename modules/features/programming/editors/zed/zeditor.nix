@@ -5,6 +5,17 @@
     requires = ["desktop"];
     kind = "gui";
     provides.userBins = ["zeditor"];
+    onDemand.entries = [
+      {
+        name = "dev.zed.Zed";
+        icon = "zed";
+        desktopName = "Zed";
+        genericName = "Text Editor";
+        comment = "A high-performance, multiplayer code editor.";
+        categories = ["Utility" "TextEditor" "Development" "IDE"];
+        mimeTypes = ["text/plain" "x-scheme-handler/zed"];
+      }
+    ];
   };
 
   # feature test: fully covered by `provides` — no extra script needed.
@@ -13,12 +24,14 @@
   flake.modules.homeManager.zeditor = {
     pkgs,
     lib,
+    onDemand,
     ...
   }: {
     xdg.configFile."zed/themes/noctalia.json".source = ./noctalia.json;
 
     programs.zed-editor = {
       enable = true;
+      package = onDemand "zeditor" pkgs.zed-editor;
 
       # This populates the userSettings "auto_install_extensions"
       extensions = [

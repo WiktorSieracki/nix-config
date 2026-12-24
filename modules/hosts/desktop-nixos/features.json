@@ -33,7 +33,10 @@
     "printing",
     "hardware-health",
     "appimage",
-    "affine"
+    "affine",
+    "office",
+    "media",
+    "drawing"
   ],
   "users": {
     "wiktor": [
@@ -91,6 +94,11 @@
   "onDemand": [
     "blender",
     "lmms",
-    "modrinth"
+    "modrinth",
+    "latex",
+    "java",
+    "bruno",
+    "zeditor",
+    "office"
   ]
 }

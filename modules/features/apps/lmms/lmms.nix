@@ -26,16 +26,16 @@
     requires = ["desktop"];
     kind = "gui";
     provides.userBins = ["lmms"];
-    onDemand = {
-      icon = "lmms";
-      desktop = {
+    onDemand.entries = [
+      {
+        icon = "lmms";
         desktopName = "LMMS";
         genericName = "Music production suite";
         comment = "Music sequencer and synthesizer";
         categories = ["Qt" "AudioVideo" "Audio" "Midi"];
         mimeTypes = ["application/x-lmms-project"];
-      };
-    };
+      }
+    ];
   };
 
   flake.featureTests.lmms = {

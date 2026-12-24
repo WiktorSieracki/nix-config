@@ -57,13 +57,13 @@
     requires = ["desktop"];
     kind = "gui";
     provides.userBins = ["ModrinthApp"];
-    onDemand = {
-      icon = {
-        url = "https://raw.githubusercontent.com/modrinth/code/v0.24.0/apps/app/icons/128x128%402x.png";
-        name = "modrinth.png";
-        hash = "sha256-nPKbazPvvMX79paKu943Swv0mmWO/tY9RgZshY/8cpw=";
-      };
-      desktop = {
+    onDemand.entries = [
+      {
+        icon = {
+          url = "https://raw.githubusercontent.com/modrinth/code/v0.24.0/apps/app/icons/128x128%402x.png";
+          name = "ModrinthApp.png";
+          hash = "sha256-nPKbazPvvMX79paKu943Swv0mmWO/tY9RgZshY/8cpw=";
+        };
         desktopName = "Modrinth App";
         comment = "Modrinth's game launcher";
         categories = ["Game" "ActionGame" "AdventureGame" "Simulation"];
@@ -72,8 +72,8 @@
         exec = "ModrinthApp %u";
         mimeTypes = ["application/x-modrinth-modpack+zip" "x-scheme-handler/modrinth"];
         startupWMClass = "ModrinthApp";
-      };
-    };
+      }
+    ];
   };
 
   flake.featureTests.modrinth = {

@@ -37,13 +37,15 @@
             description = "Set when the feature's package may be downloaded on first start: what the launcher shows until then (see modules/on-demand).";
             type = lib.types.nullOr (lib.types.submodule {
               options = {
-                icon = lib.mkOption {
-                  type = lib.types.either lib.types.str (lib.types.attrsOf lib.types.str);
-                  description = "Name of a Papirus app icon, or fetchurl arguments ({ url; hash; }) of a png.";
+                entries = lib.mkOption {
+                  type = lib.types.listOf (lib.types.attrsOf lib.types.anything);
+                  default = [];
+                  description = "Launcher entries: makeDesktopItem arguments (`desktopName` is required; copy them from the package's own entries), with `icon` the name of a Papirus app icon or fetchurl arguments ({ url; name; hash; }) of a png. None for a terminal program.";
                 };
-                desktop = lib.mkOption {
-                  type = lib.types.attrsOf lib.types.anything;
-                  description = "makeDesktopItem arguments; `desktopName` is required. Copy them from the package's own entry.";
+                commands = lib.mkOption {
+                  type = lib.types.listOf lib.types.str;
+                  default = [];
+                  description = "Commands to offer besides provides.userBins/systemBins, which are always there.";
                 };
               };
             });
