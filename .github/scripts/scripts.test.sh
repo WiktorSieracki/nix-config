@@ -39,3 +39,19 @@ expect "red host" fail "$(verdict $s failure $s $s '["a"]')"
 expect "red plan" fail "$(verdict $s $s failure skipped '')"
 expect "red test" fail "$(verdict $s $s $s failure '["a"]')"
 expect "cancelled test" fail "$(verdict $s $s $s cancelled '["a"]')"
+
+dry=$(mktemp -d)
+trap 'rm -rf "$dry"' EXIT
+hash=$(printf 'a%.0s' {1..32})
+cat >"$dry/lmms" <<EOF
+this derivation will be built:
+  /nix/store/$hash-lmms-with-ladspa.drv
+these 2 paths will be fetched (10.0 MiB download, 40.0 MiB unpacked):
+  /nix/store/$hash-lmms-1.3
+EOF
+cat >"$dry/zed" <<EOF
+this path will be fetched (1.0 MiB download, 4.0 MiB unpacked):
+  /nix/store/$hash-zed
+EOF
+expect "on-demand report" "- **lmms**: 10.0 MiB download, 40.0 MiB unpacked; built locally: lmms-with-ladspa
+- **zed**: 1.0 MiB download, 4.0 MiB unpacked; built locally: nothing" "$(bash "$dir/on-demand-report.sh" "$dry")"

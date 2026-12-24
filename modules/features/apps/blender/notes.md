@@ -1,5 +1,8 @@
 # blender — feature notes
 
+2026-12-24: On demand on both hosts (see `modules/on-demand/notes.md`): the CUDA build is
+the largest single program we have, about 5.5 GiB nothing else uses.
+
 2026-10-04: Added as a per-user feature (wiktor on desktopNixos).
 
 2026-11-22: GPU rendering. On hosts with the NVIDIA driver (`services.xserver.videoDrivers`

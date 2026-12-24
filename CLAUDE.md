@@ -125,6 +125,16 @@ for the full model; the harness lives in `modules/feature-tests.nix`. Key pieces
   Reproducible bugs belong in the feature test as assertions; `notes.md` holds only what
   can't be encoded in a test.
 
+### Programs on demand
+
+`"onDemand": ["blender"]` in a host's `features.json` keeps the feature enabled
+but replaces its package with a stub that downloads it on first start
+(`modules/on-demand/`). A feature supports it when its `featureMeta` has
+`onDemand` (icon + launcher entry) *and* its module passes the package through
+the `onDemand` module argument: `home.packages = [(onDemand "blender" pkg)]`.
+The loader rejects everything else. `nix eval .#onDemandPackages.<host>` lists
+what a host downloads. Details: `modules/on-demand/notes.md`.
+
 ### Hosts
 
 | Host           | Key extras                                                                                  |

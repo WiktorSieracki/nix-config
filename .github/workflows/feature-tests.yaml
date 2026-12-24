@@ -69,6 +69,19 @@ jobs:
       - uses: ./.github/actions/setup-nix
       - name: Evaluate
         run: nix eval --raw '.#nixosConfigurations.${{ matrix.host }}.config.system.build.toplevel.drvPath'
+      # The first start of a program on demand is only as quick as its cache.
+      # The CUDA cache is the one the nvidia feature adds on the desktop.
+      - name: Programs on demand
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          mkdir dry
+          for program in $(nix eval --json .#onDemandPackages --apply "p: builtins.attrNames (p.$HOST or {})" | jq -r '.[]'); do
+            nix build --dry-run ".#onDemandPackages.$HOST.$program" \
+              --option extra-substituters https://cache.nixos-cuda.org \
+              --option extra-trusted-public-keys cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M= 2> "dry/$program"
+          done
+          .github/scripts/on-demand-report.sh dry | tee -a "$GITHUB_STEP_SUMMARY"
 
   # ciChecks = every check except the feature tests of features no host enables
   # (see modules/feature-tests.nix); those stay buildable locally.

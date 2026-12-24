@@ -30,6 +30,9 @@
     };
 
   linux = mkNixos "x86_64-linux" "nixos";
+
+  # The flake-level config, for functions whose module argument shadows it.
+  config' = config;
 in {
   # `flake.lib` is an undeclared freeform flake output, so flake-parts can't
   # merge contributions from more than one module. Keep ALL of `flake.lib` here
@@ -53,6 +56,8 @@ in {
     # secret-less hosts (vm/iso) the account is created without it and the
     # host sets its own initialPassword. loadHost derives this from the spec.
     sopsAvailable ? true,
+    # Features whose package is replaced by a download-on-first-start stub.
+    onDemand ? [],
   }: let
     hasSopsPassword = (userMeta ? passwordSecret) && sopsAvailable;
   in
@@ -83,7 +88,9 @@ in {
 
         home-manager.users.${login}.imports =
           hmModules
+          ++ lib.optional (onDemand != []) config'.flake.onDemandLib.tidyUp
           ++ [
+            (config'.flake.onDemandLib.moduleArg onDemand)
             {
               _module.args.userMeta = userMeta // {inherit login;};
               home.username = login;
@@ -102,7 +109,8 @@ in {
 
   # loadHost — assembles a host from its features.json spec:
   #   { system = [ ... ];               # machine features (hardware, services)
-  #     users.<login> = [ ... ]; }      # per-account user features
+  #     users.<login> = [ ... ];        # per-account user features
+  #     onDemand = [ ... ]; }           # of those: download on first start
   # NixOS parts of every mentioned feature merge globally (that's how NixOS
   # works); home-manager parts attach ONLY to the accounts that list them.
   # Accounts themselves are created from the `users` keys via mkHostUser, with
@@ -117,6 +125,7 @@ in {
       usersMeta = config.flake.meta.users or {};
       system = spec.system or [];
       users = spec.users or {};
+      onDemand = spec.onDemand or [];
       logins = builtins.attrNames users;
 
       reqs = m: (meta.${m} or {}).requires or [];
@@ -185,7 +194,11 @@ in {
         ++ map (u: "  host declares user '${u}' but flake.meta.users has no entry for it")
         (lib.filter (u: !(usersMeta ? ${u})) logins)
         ++ map (m: "  feature '${m}' has a home-manager part but is enabled in `system` — move it to a user list, or its HM half attaches to nobody")
-        (lib.filter (m: config.flake.modules.homeManager ? ${m}) system);
+        (lib.filter (m: config.flake.modules.homeManager ? ${m}) system)
+        ++ map (m: "  feature '${m}' is listed in `onDemand` but no list of this host enables it")
+        (lib.subtractLists allFeatures onDemand)
+        ++ map (m: "  feature '${m}' cannot be on demand: it has no featureMeta.${m}.onDemand (services never can — they have to be there before anyone opens them)")
+        (lib.filter (m: isFeature m && (meta.${m}.onDemand or null) == null) onDemand);
 
       allFeatures = lib.unique (system ++ lib.concatLists (lib.attrValues users));
 
@@ -196,6 +209,7 @@ in {
               inherit login;
               userMeta = usersMeta.${login};
               sopsAvailable = builtins.elem "sops" system;
+              inherit onDemand;
               hmModules =
                 # The always-on HM floor (cursor/ghostty theme, …) plus the
                 # user's own features.
@@ -211,6 +225,7 @@ in {
       ''
       ((map (m: config.flake.modules.nixos.${m} or {}) allFeatures)
         ++ [
+          (config.flake.onDemandLib.moduleArg onDemand)
           {
             imports = [inputs.home-manager.nixosModules.home-manager];
 

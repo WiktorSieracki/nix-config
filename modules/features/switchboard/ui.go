@@ -510,6 +510,8 @@ func (m model) handleHostKey(key string) (tea.Model, tea.Cmd) {
 		}
 	case " ":
 		m.toggle(m.grid.NameAt(m.cursor))
+	case "o":
+		m.toggleOnDemand(m.grid.NameAt(m.cursor))
 	case "enter":
 		return m.review()
 	}
@@ -536,6 +538,21 @@ func (m *model) toggle(name string) {
 		m.disable(name)
 	} else {
 		m.enable(name)
+	}
+}
+
+// toggleOnDemand moves an enabled feature between "installed" and "downloaded
+// when first started". The list is shared by the whole host.
+func (m *model) toggleOnDemand(name string) {
+	switch {
+	case name == "" || !m.metaLoaded:
+	case !m.isEnabled(name):
+		m.setStatus(fmt.Sprintf("Enable %s here first.", name), statusWarn)
+	case m.meta[name].OnDemand == nil && !contains(m.spec.OnDemand, name):
+		m.setStatus(fmt.Sprintf("%s cannot be on demand (no featureMeta.%s.onDemand).", name, name), statusWarn)
+	default:
+		m.spec.ToggleOnDemand(name)
+		m.status = ""
 	}
 }
 
@@ -588,6 +605,8 @@ func (m model) review() (tea.Model, tea.Cmd) {
 	for _, s := range m.sections {
 		m.newSpec.Set(s, ReconcileOrder(m.origSpec.Get(s), m.spec.Get(s)))
 	}
+	m.newSpec.OnDemand = ReconcileOrder(m.origSpec.OnDemand, m.spec.OnDemand)
+	m.newSpec.PruneOnDemand()
 	if SpecEqual(m.newSpec, m.origSpec) {
 		m.setStatus("No changes.", statusInfo)
 		return m, nil
@@ -715,6 +734,9 @@ func (m model) specDiffString() string {
 		}
 		parts = append(parts, s+": "+DiffString(added, removed))
 	}
+	if added, removed := FeatureDiff(m.origSpec.OnDemand, m.newSpec.OnDemand); len(added)+len(removed) > 0 {
+		parts = append(parts, "on demand: "+DiffString(added, removed))
+	}
 	return strings.Join(parts, " · ")
 }
 
@@ -783,6 +805,7 @@ func (m model) viewHost() string {
 	if len(m.sections) > 1 {
 		lines = append(lines, m.viewSectionTabs())
 	}
+	lines = append(lines, "[d]"+styleDim.Render(" = on demand: downloaded when first started"))
 	if m.sectionName() != sectionSystem {
 		lines = append(lines, styleBlue.Render("[s]")+styleDim.Render(" = enabled via system, not on this user's own list"))
 	}
@@ -817,6 +840,8 @@ func (m model) viewHost() string {
 					box := "[ ]"
 					systemProvided := m.isSystemProvided(name)
 					switch {
+					case m.isEnabled(name) && contains(m.spec.OnDemand, name):
+						box = "[d]"
 					case m.isEnabled(name):
 						box = "[x]"
 					case systemProvided:
@@ -841,7 +866,7 @@ func (m model) viewHost() string {
 		}
 	}
 	return m.frame(lines, cursorLine,
-		"space toggle · tab/[/] section · enter review · / search · h/j/k/l move · gg/G · esc back")
+		"space toggle · o on demand · tab/[/] section · enter review · / search · h/j/k/l move · gg/G · esc back")
 }
 
 // viewSectionTabs renders the editable sections ("system" + each user login)
@@ -864,12 +889,12 @@ func (m model) viewSectionTabs() string {
 
 func (m model) viewConfirm() string {
 	lines := []string{styleTitle.Render("Changes for " + m.host), ""}
-	for _, s := range m.sections {
-		added, removed := FeatureDiff(m.origSpec.Get(s), m.newSpec.Get(s))
+	section := func(title string, before, after []string) {
+		added, removed := FeatureDiff(before, after)
 		if len(added) == 0 && len(removed) == 0 {
-			continue
+			return
 		}
-		lines = append(lines, styleHeader.Render(s))
+		lines = append(lines, styleHeader.Render(title))
 		for _, f := range added {
 			lines = append(lines, styleGreen.Render("+"+f))
 		}
@@ -878,6 +903,10 @@ func (m model) viewConfirm() string {
 		}
 		lines = append(lines, "")
 	}
+	for _, s := range m.sections {
+		section(s, m.origSpec.Get(s), m.newSpec.Get(s))
+	}
+	section("on demand", m.origSpec.OnDemand, m.newSpec.OnDemand)
 	return m.frame(lines, 0, "enter save · esc back")
 }
 
