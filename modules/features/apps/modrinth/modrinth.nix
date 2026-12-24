@@ -5,6 +5,7 @@
   flake.modules.homeManager.modrinth = {
     pkgs,
     lib,
+    onDemand,
     ...
   }: let
     # nixpkgs' wrapper *sets* LD_LIBRARY_PATH to a GLFW-era list. Minecraft
@@ -49,13 +50,30 @@
       '';
     };
   in {
-    home.packages = [modrinth];
+    home.packages = [(onDemand "modrinth" modrinth)];
   };
 
   flake.featureMeta.modrinth = {
     requires = ["desktop"];
     kind = "gui";
     provides.userBins = ["ModrinthApp"];
+    onDemand = {
+      icon = {
+        url = "https://raw.githubusercontent.com/modrinth/code/v0.24.0/apps/app/icons/128x128%402x.png";
+        name = "modrinth.png";
+        hash = "sha256-nPKbazPvvMX79paKu943Swv0mmWO/tY9RgZshY/8cpw=";
+      };
+      desktop = {
+        desktopName = "Modrinth App";
+        comment = "Modrinth's game launcher";
+        categories = ["Game" "ActionGame" "AdventureGame" "Simulation"];
+        keywords = ["game" "minecraft" "mc"];
+        # %u: modrinth:// links, which the site opens the app with.
+        exec = "ModrinthApp %u";
+        mimeTypes = ["application/x-modrinth-modpack+zip" "x-scheme-handler/modrinth"];
+        startupWMClass = "ModrinthApp";
+      };
+    };
   };
 
   flake.featureTests.modrinth = {

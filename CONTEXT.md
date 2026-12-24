@@ -76,6 +76,15 @@ loader **hard-fails** when a host enables a feature without the full set of its
 human and AI). The **feature test** computes the minimal VM closure from it.
 _Avoid_: deps, imports (the latter means something else in Nix).
 
+**On demand** (`onDemand` in features.json, `featureMeta.<feature>.onDemand`):
+A **feature** that is enabled, but whose package is not installed: a *stub* with
+the same commands, launcher entry and icon downloads it on first start, in
+exactly the version `flake.lock` pins. Settings, **Requires** and the **feature
+test** stay as they are. A **Host** chooses it per feature, and only for programs
+somebody opens — a service has to be there before anyone asks for it. An opened
+program stays for a month after its last start.
+_Avoid_: lazy, deferred, optional.
+
 **Core** (floor):
 The irreducible minimum of the system, present in *every* feature test and every
 "ambient" host (boot, nix, network, locale, nix-ld) — what remains after the

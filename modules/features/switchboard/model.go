@@ -15,13 +15,18 @@ import (
 type FeatureMeta struct {
 	Requires []string `json:"requires"`
 	Kind     string   `json:"kind"`
+	// Set when the package can be downloaded on first start; only its
+	// presence matters here.
+	OnDemand *struct{} `json:"onDemand"`
 }
 
 // HostSpec mirrors features.json: machine features in
-// `system`, per-account user features in `users.<login>`.
+// `system`, per-account user features in `users.<login>`. OnDemand names the
+// enabled features whose package is only downloaded when first started.
 type HostSpec struct {
-	System []string            `json:"system"`
-	Users  map[string][]string `json:"users"`
+	System   []string            `json:"system"`
+	Users    map[string][]string `json:"users"`
+	OnDemand []string            `json:"onDemand,omitempty"`
 }
 
 const sectionSystem = "system"
@@ -56,8 +61,9 @@ func (s *HostSpec) Set(section string, list []string) {
 // Clone deep-copies the spec so edits never alias the original.
 func (s HostSpec) Clone() HostSpec {
 	c := HostSpec{
-		System: append([]string(nil), s.System...),
-		Users:  make(map[string][]string, len(s.Users)),
+		System:   append([]string(nil), s.System...),
+		Users:    make(map[string][]string, len(s.Users)),
+		OnDemand: append([]string(nil), s.OnDemand...),
 	}
 	for u, l := range s.Users {
 		c.Users[u] = append([]string(nil), l...)
@@ -65,10 +71,39 @@ func (s HostSpec) Clone() HostSpec {
 	return c
 }
 
+// PruneOnDemand drops on-demand entries no section enables any more; the host
+// loader rejects them.
+func (s *HostSpec) PruneOnDemand() {
+	var kept []string
+	for _, f := range s.OnDemand {
+		for _, section := range s.Sections() {
+			if contains(s.Get(section), f) {
+				kept = append(kept, f)
+				break
+			}
+		}
+	}
+	s.OnDemand = kept
+}
+
+// ToggleOnDemand switches a feature between installed and on demand.
+func (s *HostSpec) ToggleOnDemand(name string) {
+	var kept []string
+	for _, f := range s.OnDemand {
+		if f != name {
+			kept = append(kept, f)
+		}
+	}
+	if len(kept) == len(s.OnDemand) {
+		kept = append(kept, name)
+	}
+	s.OnDemand = kept
+}
+
 // SpecEqual compares two specs section-by-section, order-sensitively (the
 // file order is meaningful — see ReconcileOrder).
 func SpecEqual(a, b HostSpec) bool {
-	if len(a.Users) != len(b.Users) || !equalLists(a.System, b.System) {
+	if len(a.Users) != len(b.Users) || !equalLists(a.System, b.System) || !equalLists(a.OnDemand, b.OnDemand) {
 		return false
 	}
 	for u, l := range a.Users {
@@ -182,7 +217,7 @@ func ReconcileOrder(original, enabled []string) []string {
 }
 
 // MarshalSpec renders a features.json body in the repo's canonical shape:
-// {"system": [...], "users": {...}}, pretty-printed with a 2-space indent,
+// {"system": [...], "users": {...}, "onDemand": [...]}, pretty-printed with a 2-space indent,
 // one name per line, trailing newline. Object keys sort deterministically
 // (encoding/json sorts map keys).
 func MarshalSpec(spec HostSpec) []byte {
