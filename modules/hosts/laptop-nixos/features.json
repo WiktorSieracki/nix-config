@@ -14,7 +14,8 @@
       "@workstation",
       "claude-code",
       "pstack",
-      "wake-desktop"
+      "wake-desktop",
+      "moonlight"
     ]
   },
   "onDemand": [
