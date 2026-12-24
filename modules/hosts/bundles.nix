@@ -37,7 +37,7 @@
     # A screen on top of `base`: one session, a terminal, a browser. For KDE
     # Plasma see modules/features/desktop/plasma/notes.md.
     base-desktop = {
-      system = ["niri" "desktop" "fonts"];
+      system = ["niri" "desktop" "fonts" "menu"];
       user = ["firefox"];
     };
 

@@ -19,43 +19,20 @@
     extraBinds = lib.foldl' (acc: binds: acc // binds) {} (contributions config.flake.niriBinds);
     extraWindowRules = contributions config.flake.niriWindowRules;
     noctaliaCall = command: "${lib.getExe own.noctalia-ipc} call ${command}";
-    # A floating terminal with a filterable list; the key that opens it closes it.
-    # --no-sort keeps the order of importance while filtering. foot instead of the
-    # default terminal, because it opens about 5 times faster (notes.md); it takes
-    # its colors from the ghostty theme noctalia writes, so the two look the same.
+    # The key that opens the list closes it (popup.sh). --no-sort keeps the order
+    # of importance while filtering.
     shortcutsWindow = binds:
       pkgs.writeShellApplication {
         name = "shortcuts";
-        runtimeInputs = [pkgs.jq pkgs.fzf pkgs.foot pkgs.gawk];
+        runtimeInputs = [pkgs.fzf own.popup];
         text = ''
-          if [ "''${1:-}" = list ]; then
-            fzf --ansi --no-sort --exact --ignore-case --layout=reverse --info=hidden \
-              --prompt='search: ' --color=16,bg+:-1 --no-scrollbar --gutter=' ' \
-              < ${pkgs.writeText "shortcuts.txt" (import ./_shortcuts.nix {inherit lib binds;})} \
-              > /dev/null || true
-            exit 0
-          fi
-          id=$(niri msg -j windows | jq 'map(select(.app_id == "${shortcutsAppId}")) | first.id // empty')
-          if [ -n "$id" ]; then
-            niri msg action close-window --id "$id"
-          else
-            theme="''${XDG_CONFIG_HOME:-$HOME/.config}/ghostty/themes/noctalia"
-            [ -r "$theme" ] || theme=/dev/null
-            # ghostty has this font built in; foot has to be given it.
-            export FONTCONFIG_FILE=${pkgs.makeFontsConf {fontDirectories = [pkgs.jetbrains-mono];}}
-            exec foot --app-id=${shortcutsAppId} --window-size-chars=84x42 \
-              --config=<(awk -F ' *= *' '
-                BEGIN { print "font=JetBrains Mono:size=12\npad=8x8\n[colors-dark]" }
-                { sub(/#/, "", $NF) }
-                $1 == "palette" { print ($2 < 8 ? "regular" $2 : "bright" $2 - 8) "=" $NF }
-                $1 == "background" || $1 == "foreground" { print $1 "=" $NF }
-                $1 == "cursor-color" { cursor = $NF }
-                $1 == "cursor-text" { print "cursor=" $NF " " cursor }
-              ' "$theme") "$0" list
-          fi
+          [ "''${1:-}" = list ] || exec popup shortcuts 84x42 "$0" list
+          fzf --ansi --no-sort --exact --ignore-case --layout=reverse --info=hidden \
+            --prompt='search: ' --color=16,bg+:-1 --no-scrollbar --gutter=' ' \
+            < ${pkgs.writeText "shortcuts.txt" (import ./_shortcuts.nix {inherit lib binds;})} \
+            > /dev/null || true
         '';
       };
-    shortcutsAppId = "com.shortcuts.List";
     mediaKey = command: _: {
       props."allow-when-locked" = true;
       content."spawn-sh" = noctaliaCall command;
@@ -118,7 +95,7 @@
           extraWindowRules
           ++ [
             {
-              matches = [{app-id = "qalculate-gtk";} {app-id = "^com\\.shortcuts\\.List$";}];
+              matches = [{app-id = "qalculate-gtk";} {app-id = "^popup\\.";}];
               open-floating = true;
             }
           ];
@@ -314,6 +291,25 @@
       };
     };
 in {
+  flake.menuEntries.niri = {
+    pkgs,
+    lib,
+  }: let
+    noctalia = command: "${lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.noctalia-ipc} call ${command}";
+    entry = group: label: command: {
+      inherit group label command;
+      desktop = "niri";
+    };
+  in [
+    (entry "Capture" "Screenshot of a region" "niri msg action screenshot")
+    (entry "Capture" "Screenshot of the screen" "niri msg action screenshot-screen")
+    (entry "Look" "Choose a wallpaper" (noctalia "wallpaper toggle"))
+    (entry "Look" "Switch between dark and light" (noctalia "darkMode toggle"))
+    (entry "Session" "Lock the screen" (noctalia "lockScreen lock"))
+    (entry "Session" "Shut down, restart, suspend" (noctalia "sessionMenu toggle"))
+    (entry "Session" "Log out" "niri msg action quit")
+  ];
+
   flake.modules.nixos.niri = {
     pkgs,
     lib,

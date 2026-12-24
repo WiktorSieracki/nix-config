@@ -1,4 +1,12 @@
 {inputs, ...}: {
+  flake.menuEntries.vscode = _: [
+    {
+      group = "System";
+      label = "Open nix-config in VS Code";
+      command = ''code "$HOME/.config/nix-config"'';
+    }
+  ];
+
   flake.modules = {
     nixos.vscode = {pkgs, ...}: {
       nixpkgs.overlays = [

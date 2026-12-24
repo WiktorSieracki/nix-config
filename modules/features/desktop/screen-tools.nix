@@ -17,6 +17,23 @@
     };
   };
 
+  # Under niri only: other sessions bring tools of their own for this.
+  flake.menuEntries."niri/screen-tools" = {
+    pkgs,
+    lib,
+  }: let
+    entry = label: command: {
+      inherit label;
+      group = "Capture";
+      desktop = "niri";
+      command = "${lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.screen-tools} ${command}";
+    };
+  in [
+    (entry "Record a region (again to stop)" "record")
+    (entry "Copy text from the screen" "text")
+    (entry "Copy a color from the screen" "color")
+  ];
+
   flake.niriBinds."niri/screen-tools" = {
     pkgs,
     lib,

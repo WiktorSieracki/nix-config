@@ -68,6 +68,17 @@ in {
     };
   };
 
+  flake.menuEntries.main-agent = {
+    pkgs,
+    lib,
+  }: [
+    {
+      group = "Agent";
+      label = "Ask the agent about this system";
+      command = ''exec ${lib.getExe pkgs.${config.flake.meta.programs.terminal}} --working-directory="$HOME/.config/nix-config" -e main-agent'';
+    }
+  ];
+
   # `base` brings the chosen agent along, so changing the setting is enough.
   flake.bundles.base.user = ["main-agent" chosen];
 

@@ -7,6 +7,18 @@
 in {
   # KDE Plasma as a session, next to niri or instead of it. The apps are the
   # same features; only the shell, its bar and its shortcuts come from here.
+  flake.menuEntries.plasma = _: let
+    entry = group: label: command: {
+      inherit group label command;
+      desktop = "KDE";
+    };
+  in [
+    (entry "Capture" "Screenshot of a region" "spectacle --region")
+    (entry "Look" "System settings" "systemsettings")
+    (entry "Session" "Lock the screen" "loginctl lock-session")
+    (entry "Session" "Shut down, restart, log out" "qdbus org.kde.LogoutPrompt /LogoutPrompt org.kde.LogoutPrompt.promptAll")
+  ];
+
   flake.modules.nixos.plasma = {
     pkgs,
     lib,
@@ -39,6 +51,13 @@ in {
                 name = "Terminal";
                 key = "Meta+Return";
                 command = lib.getExe pkgs.${terminal};
+              };
+            }
+            // lib.optionalAttrs (builtins.elem "menu" enabledFeatures) {
+              menu = {
+                name = "Menu of everything";
+                key = "Meta+Shift+Space";
+                command = "menu";
               };
             }
             // lib.optionalAttrs (builtins.elem "main-agent" enabledFeatures) {
