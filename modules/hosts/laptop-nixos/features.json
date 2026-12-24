@@ -54,5 +54,8 @@
       "t3code",
       "t3code-server"
     ]
-  }
+  },
+  "onDemand": [
+    "blender"
+  ]
 }

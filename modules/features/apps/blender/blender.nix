@@ -2,6 +2,7 @@
   flake.modules.homeManager.blender = {
     pkgs,
     osConfig,
+    onDemand,
     ...
   }: let
     # On hosts with the NVIDIA driver use a Blender built with CUDA/OptiX so
@@ -19,11 +20,11 @@
     };
   in {
     home.packages = [
-      (
+      (onDemand "blender" (
         if hasNvidia
         then cudaPkgs.blender
         else pkgs.blender
-      )
+      ))
     ];
   };
 
@@ -31,6 +32,18 @@
     requires = ["desktop"];
     kind = "gui";
     provides.userBins = ["blender"];
+    onDemand = {
+      icon = "blender";
+      desktop = {
+        desktopName = "Blender";
+        genericName = "3D modeler";
+        comment = "3D modeling, animation, rendering and post-production";
+        categories = ["Graphics" "3DGraphics"];
+        mimeTypes = ["application/x-blender"];
+        startupWMClass = "Blender";
+        prefersNonDefaultGPU = true;
+      };
+    };
   };
 
   # feature test: fully covered by `provides` — no extra script needed.

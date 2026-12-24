@@ -104,6 +104,8 @@ for the full model; the harness lives in `modules/feature-tests.nix`. Key pieces
   except the feature tests of features no host (`flake.hostSpecs`) enables.
   Unused features keep their test and their `feature-coverage` audit; listing
   one in a host's `features.json` puts its test back in CI.
+  They run on the pull request, one runner per check, and only the ones whose
+  result is not in Cachix yet. `main` requires the summary job `ci-ok`.
 - **`feature-coverage`** — an eval-time check that **fails** if any feature module
   lacks `featureMeta` or a feature test, so coverage can't silently regress.
 - **`core` vs `desktop`** — `flake.modules.nixos.nixos` is the irreducible `core`
@@ -122,6 +124,16 @@ for the full model; the harness lives in `modules/feature-tests.nix`. Key pieces
   (upstream quirks, workarounds), sitting next to each feature's `.nix`.
   Reproducible bugs belong in the feature test as assertions; `notes.md` holds only what
   can't be encoded in a test.
+
+### Programs on demand
+
+`"onDemand": ["blender"]` in a host's `features.json` keeps the feature enabled
+but replaces its package with a stub that downloads it on first start
+(`modules/on-demand/`). A feature supports it when its `featureMeta` has
+`onDemand` (icon + launcher entry) *and* its module passes the package through
+the `onDemand` module argument: `home.packages = [(onDemand "blender" pkg)]`.
+The loader rejects everything else. `nix eval .#onDemandPackages.<host>` lists
+what a host downloads. Details: `modules/on-demand/notes.md`.
 
 ### Hosts
 

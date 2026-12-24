@@ -150,3 +150,33 @@ func TestShQuote(t *testing.T) {
 		}
 	}
 }
+
+func TestOnDemand(t *testing.T) {
+	spec := HostSpec{
+		System: []string{"nix"},
+		Users:  map[string][]string{"wiktor": {"blender", "lmms"}},
+	}
+	plain := string(MarshalSpec(spec))
+	spec.ToggleOnDemand("blender")
+	spec.ToggleOnDemand("lmms")
+	if !reflect.DeepEqual(spec.OnDemand, []string{"blender", "lmms"}) {
+		t.Fatalf("OnDemand = %v, want [blender lmms]", spec.OnDemand)
+	}
+	// Written to the file and part of the comparison, or a save would lose it.
+	if string(MarshalSpec(spec)) == plain {
+		t.Error("MarshalSpec dropped onDemand")
+	}
+	if clone := spec.Clone(); !SpecEqual(spec, clone) {
+		t.Error("a clone must keep onDemand")
+	}
+	// Switching the feature off takes it off the on-demand list too.
+	spec.Set("wiktor", []string{"lmms"})
+	spec.PruneOnDemand()
+	if !reflect.DeepEqual(spec.OnDemand, []string{"lmms"}) {
+		t.Errorf("after disabling blender OnDemand = %v, want [lmms]", spec.OnDemand)
+	}
+	spec.ToggleOnDemand("lmms")
+	if string(MarshalSpec(spec)) != string(MarshalSpec(HostSpec{System: spec.System, Users: spec.Users})) {
+		t.Error("an empty onDemand must not be written")
+	}
+}

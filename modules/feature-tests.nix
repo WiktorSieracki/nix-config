@@ -32,6 +32,22 @@
             default = false;
             description = "Runtime can't be reached from a VM (hardware/secrets); the feature test only guards eval + boot.";
           };
+          onDemand = lib.mkOption {
+            default = null;
+            description = "Set when the feature's package may be downloaded on first start: what the launcher shows until then (see modules/on-demand).";
+            type = lib.types.nullOr (lib.types.submodule {
+              options = {
+                icon = lib.mkOption {
+                  type = lib.types.either lib.types.str (lib.types.attrsOf lib.types.str);
+                  description = "Name of a Papirus app icon, or fetchurl arguments ({ url; hash; }) of a png.";
+                };
+                desktop = lib.mkOption {
+                  type = lib.types.attrsOf lib.types.anything;
+                  description = "makeDesktopItem arguments; `desktopName` is required. Copy them from the package's own entry.";
+                };
+              };
+            });
+          };
           # The `provides` vocabulary — the declarative half of a feature test.
           # Each key maps a thing the feature puts on the system to the
           # assertion mkFeatureTest generates for it. Adding a kind of evidence
@@ -122,10 +138,14 @@
             type = lib.types.attrsOf (lib.types.listOf lib.types.str);
             default = {};
           };
+          onDemand = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [];
+          };
         };
       });
       default = {};
-      description = "Per-host feature specs ({ system; users.<login>; }), as passed to loadHost.";
+      description = "Per-host feature specs ({ system; users.<login>; onDemand; }), as passed to loadHost.";
     };
     featureTestLib = lib.mkOption {
       type = lib.types.attrsOf lib.types.anything;
@@ -232,6 +252,7 @@
               # the test account with the whole closure. (A module-fn default like
               # `hostUsers ? {}` does NOT kick in — the module system always
               # queries _module.args for non-standard args.)
+              (config.flake.onDemandLib.moduleArg [])
               {_module.args.hostUsers = lib.optionalAttrs hasHm {tester = enabled;};}
             ]
             # A user's systemd instance only exists while the account has a
@@ -317,7 +338,12 @@
           (lib.filter (f: kindOf f == "service") metaNames))
         # a tester-scoped assertion with no tester account could never run
         ++ map (f: "  feature '${f}' declares provides.userBins/userFiles but neither it nor its `requires` closure has a home-manager part — there is no `tester` account to assert against")
-        (lib.filter (f: declares f ["userBins" "userFiles"] && !(closureHasHm f)) metaNames);
+        (lib.filter (f: declares f ["userBins" "userFiles"] && !(closureHasHm f)) metaNames)
+        # a stub can only stand in for a program somebody starts
+        ++ map (f: "  feature '${f}' declares featureMeta.${f}.onDemand but also units or ports — a service cannot be downloaded on first start")
+        (lib.filter (f: meta.${f}.onDemand != null && declares f ["units" "userUnits" "ports"]) metaNames)
+        ++ map (f: "  feature '${f}' declares featureMeta.${f}.onDemand but no systemBins/userBins for the stub to replace")
+        (lib.filter (f: meta.${f}.onDemand != null && !(declares f ["systemBins" "userBins"])) metaNames);
 
       problems =
         map (f: "  feature '${f}' has featureMeta but no feature test (featureTests entry)") (lib.subtractLists testNames metaNames)

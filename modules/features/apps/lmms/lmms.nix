@@ -1,6 +1,10 @@
 {
   # LMMS — free digital audio workstation (https://lmms.io/).
-  flake.modules.homeManager.lmms = {pkgs, ...}: let
+  flake.modules.homeManager.lmms = {
+    pkgs,
+    onDemand,
+    ...
+  }: let
     # The bundled demo projects (and many community ones) use the SWH LADSPA
     # effects (fastLookaheadLimiter, retroFlange, lowpass_iir, …). nixpkgs'
     # lmms only finds its own plugins, so point LADSPA_PATH at swh-plugins.
@@ -15,13 +19,23 @@
       '';
     };
   in {
-    home.packages = [lmms];
+    home.packages = [(onDemand "lmms" lmms)];
   };
 
   flake.featureMeta.lmms = {
     requires = ["desktop"];
     kind = "gui";
     provides.userBins = ["lmms"];
+    onDemand = {
+      icon = "lmms";
+      desktop = {
+        desktopName = "LMMS";
+        genericName = "Music production suite";
+        comment = "Music sequencer and synthesizer";
+        categories = ["Qt" "AudioVideo" "Audio" "Midi"];
+        mimeTypes = ["application/x-lmms-project"];
+      };
+    };
   };
 
   flake.featureTests.lmms = {

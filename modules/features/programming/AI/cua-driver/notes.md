@@ -38,3 +38,12 @@ picked in 2026-11.
   input backend. `type_text`/`hotkey` need `delivery_mode:"foreground"`, which
   activates the window, types through niri's virtual keyboard, then returns
   focus. `set_value` covers text fields without that.
+
+## 2026-12-24 — upstream dropped duplicate tools
+
+cua commit `d28395758` removed `hotkey`, `double_click`, `right_click`,
+`move_cursor`, `get_screen_size`, `get_cursor_position`, `zoom` and `page`, and
+`recording` left the default MCP tools. Use `press_key` for chords, `click` for
+other clicks, `get_desktop_state` for display and pointer data and the `browser`
+tool for pages. Older entries here and in `modules/hosts/sandbox/notes.md` still
+say `hotkey`.
