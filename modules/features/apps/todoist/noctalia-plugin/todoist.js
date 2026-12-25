@@ -427,6 +427,15 @@ function orderArgs(change) {
   return ["task", "update", "id:" + change.id, "--order=" + change.order, "--json"];
 }
 
+// The exit code Main passes on for a td it killed for not answering.
+var TIMED_OUT = -1;
+
+// describeError for writes: one that was cut off may have been carried out.
+function writeError(exitCode, stderr) {
+  var message = describeError(exitCode, stderr).message;
+  return exitCode === TIMED_OUT ? message + ". It may still have reached Todoist: check the list before retrying." : message;
+}
+
 // In --json mode td reports failures as {"error":{"code","message"}} on
 // stderr; plain-text stderr is handled too.
 function describeError(exitCode, stderr) {

@@ -198,4 +198,6 @@ the JSON `td add` prints then replaces it (it has no `childOrder` or `addedAt`,
 which only `--full` reads carry). Text with a `#project` gets no such row, as the
 task may not land in the Inbox. A fetch that overlaps a write is dropped and
 repeated, or the old state would flash back. `td` calls are killed after 30 s; a
-write that timed out may still have reached Todoist, so check before retrying.
+write that timed out may still have reached Todoist, and its error says so. The
+text of a failed add or edit waits in `Main.qml` (in memory, so until noctalia
+restarts) and the panel offers it again when the field or editor is free.

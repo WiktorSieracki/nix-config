@@ -324,6 +324,11 @@ test("addDated adds a created task only to a view that covers its day", () => {
   assert.deepEqual(ids(task({id: "n", due: due("2026-12-25"), responsibleUid: "u"})), ["a"]);
 });
 
+test("writeError warns that a timed-out write may have gone through", () => {
+  assert.match(T.writeError(T.TIMED_OUT, "No answer from td in 30 s"), /^No answer from td in 30 s\. .*check the list/);
+  assert.equal(T.writeError(1, "fetch failed"), "fetch failed");
+});
+
 test("priorityColor follows Todoist's palette (API 4 == p1)", () => {
   assert.equal(T.priorityColor(4), "#d1453b");
   assert.equal(T.priorityColor(3), "#eb8909");

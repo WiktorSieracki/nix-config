@@ -94,6 +94,49 @@ Item {
   Component.onCompleted: {
     if (main)
       main.refreshAll();
+    offerFailed();
+  }
+
+  // Puts back what a failed add or edit was to write, without interrupting
+  // anything being typed: an entry waits in Main until there is room for it, and
+  // stays there until it is resent or dismissed, so closing the panel keeps it.
+  property bool addOffered: false
+  property bool editOffered: false
+
+  function offerFailed() {
+    if (!main)
+      return;
+    if (main.failedEdits.length > 0 && !editing && (addOffered || newTaskInput.text === "")) {
+      var edit = main.failedEdits[0];
+      editOffered = true;
+      startEdit(edit.task);
+      editTitle.text = edit.content;
+      editDescription.text = edit.description;
+    }
+    if (main.failedAdds.length > 0 && !addOffered && newTaskInput.text === "") {
+      addOffered = true;
+      newTaskInput.text = main.failedAdds[0];
+    }
+  }
+
+  Connections {
+    target: root.main
+    function onFailedAddsChanged() {
+      root.offerFailed();
+    }
+    function onFailedEditsChanged() {
+      root.offerFailed();
+    }
+  }
+
+  onEditingChanged: {
+    if (editing)
+      return;
+    if (editOffered) {
+      editOffered = false;
+      main.failedEdits = main.failedEdits.slice(1);
+    } else
+      offerFailed();
   }
 
   function setView(v) {
@@ -128,13 +171,11 @@ Item {
     var text = newTaskInput.text;
     newTaskInput.text = "";
     var shown = rows.length;
-    main.addTask(text, function (ok) {
-      if (!ok && newTaskInput.text === "")
-        newTaskInput.text = text; // keep it for another try
-    });
+    main.addTask(text);
     // The new row is on top, so a scrolled list has to come back up to show it.
     if (rows.length > shown)
       taskList.positionViewAtBeginning();
+    offerFailed();
   }
 
   // Dragging a row by its grip. dragGap is the gap the drop lands in: before row
@@ -183,13 +224,7 @@ Item {
     var title = editTitle.text;
     var description = editDescription.text;
     editing = null;
-    main.updateTask(task, title, description, function (ok) {
-      if (ok || editing)
-        return;
-      startEdit(task); // with what was typed, for another try
-      editTitle.text = title;
-      editDescription.text = description;
-    });
+    main.updateTask(task, title, description);
   }
 
   function syncLabel() {
@@ -304,6 +339,12 @@ Item {
               id: newTaskInput
               Layout.fillWidth: true
               placeholderText: "Add a task: \"Buy milk tomorrow p1 #Shopping\""
+              onTextChanged: {
+                if (text === "" && root.addOffered) {
+                  root.addOffered = false;
+                  root.main.failedAdds = root.main.failedAdds.slice(1);
+                }
+              }
               Keys.onReturnPressed: root.submit()
               Keys.onEnterPressed: root.submit()
             }

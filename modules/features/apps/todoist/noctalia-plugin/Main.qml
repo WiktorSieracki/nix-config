@@ -37,6 +37,11 @@ Item {
   // already running is dropped (writeEpoch moved on), and the last write fetches.
   property int writes: 0
   property int writeEpoch: 0
+  // What failed adds (text) and edits ({task, content, description}) were to
+  // write, oldest first. Kept here because the panel may be closed by then; it
+  // offers them again and removes each once it is resent or dismissed.
+  property var failedAdds: []
+  property var failedEdits: []
 
   property string errorText: ""
   property bool needsAuth: false
@@ -89,7 +94,7 @@ Item {
         running: proc.timeout > 0
         onTriggered: {
           proc.signal(9);
-          proc.finish(-1, "", "No answer from td in " + proc.timeout / 1000 + " s");
+          proc.finish(Todoist.TIMED_OUT, "", "No answer from td in " + proc.timeout / 1000 + " s");
         }
       }
     }
@@ -225,7 +230,7 @@ Item {
       setCompleting(id, false);
       runTd(["task", "uncomplete", "id:" + id], function (code, out, err) {
         if (code !== 0)
-          ToastService.showError("Todoist", Todoist.describeError(code, err).message);
+          ToastService.showError("Todoist", Todoist.writeError(code, err));
         settleTimer.restart();
       });
       return;
@@ -234,7 +239,7 @@ Item {
     runTd(["task", "complete", "id:" + id], function (code, out, err) {
       if (code !== 0) {
         setCompleting(id, false);
-        ToastService.showError("Todoist", Todoist.describeError(code, err).message);
+        ToastService.showError("Todoist", Todoist.writeError(code, err));
         return;
       }
       settleTimer.restart();
@@ -257,7 +262,7 @@ Item {
     }
   }
 
-  function addTask(text, onDone) {
+  function addTask(text) {
     var args = Todoist.quickAddArgs(text);
     if (!args)
       return;
@@ -280,12 +285,11 @@ Item {
       }
       root.endWrite();
       var where = created ? root.projects[created.projectId] : "";
-      if (code !== 0)
-        ToastService.showError("Todoist", Todoist.describeError(code, err).message);
-      else
+      if (code !== 0) {
+        ToastService.showError("Todoist", Todoist.writeError(code, err));
+        root.failedAdds = root.failedAdds.concat([text]);
+      } else
         ToastService.showNotice("Todoist", where ? "Added to " + where : "Task added");
-      if (onDone)
-        onDone(code === 0);
     });
   }
 
@@ -301,7 +305,7 @@ Item {
     saving = next;
   }
 
-  function updateTask(task, content, description, onDone) {
+  function updateTask(task, content, description) {
     var changes = Todoist.changedFields(task, content, description);
     if (!changes)
       return;
@@ -313,11 +317,16 @@ Item {
         var before = {};
         Object.keys(changes).forEach(k => before[k] = task[k]);
         patchShown(task.id, before, changes);
-        ToastService.showError("Todoist", Todoist.describeError(code, err).message);
+        ToastService.showError("Todoist", Todoist.writeError(code, err));
       }
       setSaving(task.id, false);
       root.endWrite();
-      onDone(code === 0);
+      if (code !== 0)
+        root.failedEdits = root.failedEdits.concat([{
+                                                      "task": task,
+                                                      "content": content,
+                                                      "description": description
+                                                    }]);
     });
   }
 
@@ -333,7 +342,7 @@ Item {
       beginWrite();
       runTd(Todoist.orderArgs(change), function (code, out, err) {
         if (code !== 0)
-          ToastService.showError("Todoist", Todoist.describeError(code, err).message);
+          ToastService.showError("Todoist", Todoist.writeError(code, err));
         root.endWrite();
       });
     });
