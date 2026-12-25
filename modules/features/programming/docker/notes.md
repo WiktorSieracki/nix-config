@@ -1,5 +1,12 @@
 # feature notes — docker
 
+## 2026-12-25 — bridge MTU 1500 under a 65520 slirp4netns
+
+Symptom: container -> host (by LAN IP) stuck near 1 Gbit/s.
+Cause: rootlesskit starts slirp4netns with `--mtu=65520`, Docker bridges still default to 1500, and slirp4netns pays per packet.
+Fix: `mtu` and `default-network-opts` in the daemon settings. Median of 6 at load ~15: default bridge 0.80 -> 9.1 Gbit/s up, 4.0 -> 9.0 down. Internet traffic is bound by the NIC and did not change.
+Gotchas: networks that already exist keep their old MTU (`docker network rm` + recreate, e.g. `docker compose down && up`); the default bridge picks it up when the daemon restarts. A UDP app in a container that probes the path MTU sees 65520 and lets the host fragment.
+
 ## 2026-11-10 — the daemon also started in system accounts' sessions
 
 Symptom: `docker.service: Failed with result 'exit-code'` / `start-limit-hit` in the journal under uid 175 (`sddm`) every time the greeter came up — 12 failed starts in two weeks on the desktop.
