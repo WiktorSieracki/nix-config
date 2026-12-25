@@ -22,13 +22,18 @@
     (entry "Clean up old versions and free space" "nh clean all --keep-since 14d --keep 5 --ask")
   ];
 
-  flake.modules.nixos.nix = {pkgs, ...}: {
+  flake.modules.nixos.nix = {
+    pkgs,
+    lib,
+    ...
+  }: {
     # Prebuilt nix-index database: enables nix-index (fish's command-not-found
     # hook) with it, and `comma` wrapped to use it — no local `nix-index` run.
     imports = [inputs.nix-index-database.nixosModules.nix-index];
     programs.nix-index-database.comma.enable = true;
 
-    nixpkgs.config.allowUnfree = true;
+    # A default: hosts from mkSystems get ready-made pkgs that already allow it.
+    nixpkgs.config = lib.mkDefault {allowUnfree = true;};
     nix.settings.experimental-features = [
       "nix-command"
       "flakes"
