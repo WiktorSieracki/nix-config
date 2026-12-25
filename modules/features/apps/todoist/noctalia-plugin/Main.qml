@@ -30,9 +30,13 @@ Item {
   property var completing: ({})
   // view -> true while a fetch for it runs
   property var loadingViews: ({})
-  // Order writes still running. An Inbox fetch landing meanwhile would show a
-  // half-applied move, so it is dropped; the last write fetches again.
-  property int orderWrites: 0
+  // id -> true while an edit of that task is being saved
+  property var saving: ({})
+  // Adds, edits and moves show at once, so a fetch that overlaps one would put
+  // the old state back for a moment. None starts while a write runs, one that was
+  // already running is dropped (writeEpoch moved on), and the last write fetches.
+  property int writes: 0
+  property int writeEpoch: 0
 
   property string errorText: ""
   property bool needsAuth: false
@@ -64,22 +68,41 @@ Item {
     Process {
       id: proc
       property var callback: null
+      property int timeout: 0
       stdout: StdioCollector {}
       stderr: StdioCollector {}
-      onExited: function (exitCode) {
-        var out = String(proc.stdout.text || "");
-        var err = String(proc.stderr.text || "");
-        if (proc.callback)
-          proc.callback(exitCode, out, err);
+      onExited: exitCode => finish(exitCode, String(proc.stdout.text || ""), String(proc.stderr.text || ""))
+
+      function finish(exitCode, out, err) {
+        var done = proc.callback;
+        if (!done)
+          return;
+        proc.callback = null;
         proc.destroy();
+        done(exitCode, out, err);
+      }
+
+      // A hung td would otherwise keep its view "loading", and so never
+      // refreshed again, until noctalia restarts.
+      property Timer watchdog: Timer {
+        interval: proc.timeout
+        running: proc.timeout > 0
+        onTriggered: {
+          proc.signal(9);
+          proc.finish(-1, "", "No answer from td in " + proc.timeout / 1000 + " s");
+        }
       }
     }
   }
 
-  function runTd(args, callback) {
+  readonly property int tdTimeout: 30000
+
+  // timeout: ms, 0 for none; tdTimeout by default
+  function runTd(args, callback, timeout) {
     var p = tdProcess.createObject(root, {
                                      "command": [root.tdBin].concat(args),
                                      "callback": callback,
+                                     "timeout": timeout ?? root.tdTimeout,
                                      "stdinEnabled": true
                                    });
     p.running = true;
@@ -112,13 +135,18 @@ Item {
 
   function refresh(v) {
     v = v || "today";
-    if (isLoading(v))
+    if (isLoading(v) || writes > 0)
       return;
+    var epoch = writeEpoch;
     setLoading(v, true);
     runTd(viewArgs[v], function (code, out, err) {
       setLoading(v, false);
       if (code !== 0) {
         handleError(code, err);
+        return;
+      }
+      if (epoch !== root.writeEpoch) {
+        refresh(v);
         return;
       }
       try {
@@ -128,9 +156,7 @@ Item {
         return;
       }
       root.today = Todoist.localDate(new Date());
-      if (v === "inbox" && root.orderWrites > 0) {
-        // See orderWrites.
-      } else if (Todoist.sameTasks(tasksFor(v), tasks)) {
+      if (Todoist.sameTasks(tasksFor(v), tasks)) {
         // Nothing to show; keep the rows, and with them scroll and selection.
       } else if (v === "today")
         root.todayTasks = tasks;
@@ -172,6 +198,18 @@ Item {
 
   // ── writes ──────────────────────────────────────────────────────────────
 
+  function beginWrite() {
+    writes++;
+    writeEpoch++;
+  }
+
+  function endWrite() {
+    writes--;
+    writeEpoch++;
+    if (writes === 0)
+      refreshAll();
+  }
+
   function setCompleting(id, on) {
     var next = Object.assign({}, completing);
     if (on)
@@ -210,6 +248,10 @@ Item {
     id: settleTimer
     interval: 2500
     onTriggered: {
+      if (root.writes > 0) {
+        restart(); // no fetch would run, and the ticked rows would come back
+        return;
+      }
       root.completing = {};
       root.refreshAll();
     }
@@ -219,32 +261,62 @@ Item {
     var args = Todoist.quickAddArgs(text);
     if (!args)
       return;
+    var row = Todoist.provisionalTask(text, inboxTasks, Date.now());
+    if (row)
+      inboxTasks = [row].concat(inboxTasks);
+    beginWrite();
     runTd(args, function (code, out, err) {
-      if (code !== 0) {
-        ToastService.showError("Todoist", Todoist.describeError(code, err).message);
-        if (onDone)
-          onDone(false);
-        return;
-      }
-      var where = "";
+      var created = null;
       try {
-        var created = JSON.parse(out.trim());
-        where = root.projects[created.projectId] || "";
+        if (code === 0)
+          // `td add` prints no addedAt, and without it the row would sort last.
+          created = Object.assign({"addedAt": new Date().toISOString()}, JSON.parse(out.trim()));
       } catch (e) {}
-      ToastService.showNotice("Todoist", where ? "Added to " + where : "Task added");
-      if (onDone)
-        onDone(true);
-      root.refreshAll();
-    });
-  }
-
-  // args from Todoist.updateTaskArgs
-  function updateTask(args, onDone) {
-    runTd(args, function (code, out, err) {
+      if (row)
+        root.inboxTasks = Todoist.settleAdd(root.inboxTasks, row.id, created);
+      if (created) {
+        root.todayTasks = Todoist.addDated(root.todayTasks, created, root.today);
+        root.upcomingTasks = Todoist.addDated(root.upcomingTasks, created, Todoist.addDays(root.today, 6));
+      }
+      root.endWrite();
+      var where = created ? root.projects[created.projectId] : "";
       if (code !== 0)
         ToastService.showError("Todoist", Todoist.describeError(code, err).message);
       else
-        root.refreshAll();
+        ToastService.showNotice("Todoist", where ? "Added to " + where : "Task added");
+      if (onDone)
+        onDone(code === 0);
+    });
+  }
+
+  function patchShown(id, fields, expected) {
+    inboxTasks = Todoist.patchTask(inboxTasks, id, fields, expected);
+    todayTasks = Todoist.patchTask(todayTasks, id, fields, expected);
+    upcomingTasks = Todoist.patchTask(upcomingTasks, id, fields, expected);
+  }
+
+  function setSaving(id, on) {
+    var next = Object.assign({}, saving);
+    next[id] = on;
+    saving = next;
+  }
+
+  function updateTask(task, content, description, onDone) {
+    var changes = Todoist.changedFields(task, content, description);
+    if (!changes)
+      return;
+    patchShown(task.id, changes);
+    setSaving(task.id, true);
+    beginWrite();
+    runTd(Todoist.updateTaskArgs(task, content, description), function (code, out, err) {
+      if (code !== 0) {
+        var before = {};
+        Object.keys(changes).forEach(k => before[k] = task[k]);
+        patchShown(task.id, before, changes);
+        ToastService.showError("Todoist", Todoist.describeError(code, err).message);
+      }
+      setSaving(task.id, false);
+      root.endWrite();
       onDone(code === 0);
     });
   }
@@ -257,14 +329,12 @@ Item {
     if (plan.length === 0)
       return;
     inboxTasks = Todoist.applyOrders(inboxTasks, plan);
-    orderWrites += plan.length;
     plan.forEach(function (change) {
+      beginWrite();
       runTd(Todoist.orderArgs(change), function (code, out, err) {
         if (code !== 0)
           ToastService.showError("Todoist", Todoist.describeError(code, err).message);
-        root.orderWrites--;
-        if (root.orderWrites === 0)
-          root.refresh("inbox");
+        root.endWrite();
       });
     });
   }
@@ -285,7 +355,7 @@ Item {
         return;
       }
       root.refreshAll();
-    });
+    }, 0); // waits for the user in the browser
   }
 
   function openApp() {

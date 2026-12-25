@@ -189,3 +189,13 @@ drags need a small `zwlr_virtual_pointer_v1` client. Each `wtype` call creates a
 new keyboard and focus is lost when it exits, so send one sequence per call; its
 first keystrokes can also get lost, which is the tool and not the plugin.
 
+## 2026-12-25 — adds and edits show at once
+
+An edit is patched into the shown task right away and rolled back, with the
+editor reopened, if `td` fails. A new task gets a provisional "Adding…" row in the
+Inbox with the text as typed, because only the server can parse dates and labels;
+the JSON `td add` prints then replaces it (it has no `childOrder` or `addedAt`,
+which only `--full` reads carry). Text with a `#project` gets no such row, as the
+task may not land in the Inbox. A fetch that overlaps a write is dropped and
+repeated, or the old state would flash back. `td` calls are killed after 30 s; a
+write that timed out may still have reached Todoist, so check before retrying.

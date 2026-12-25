@@ -215,7 +215,7 @@ function buildRows(view, tasks, today) {
 // childOrder is per parent and section, so a flat list can't express those.
 function canReorder(tasks) {
   return tasks.every(function (t) {
-    return !t.parentId && !t.sectionId;
+    return !t.parentId && !t.sectionId && !isProvisional(t);
   });
 }
 
@@ -253,6 +253,63 @@ function applyOrders(tasks, plan) {
       return c.id === t.id;
     })[0];
     return change ? Object.assign({}, t, {childOrder: change.order}) : t;
+  });
+}
+
+// ── showing writes before Todoist confirms them ───────────────────────────
+
+var PROVISIONAL = "new-";
+
+function isProvisional(task) {
+  return task.id.indexOf(PROVISIONAL) === 0;
+}
+
+// The Inbox row shown while `td add` runs: the text as typed, because only the
+// server can parse the dates and labels in it. Null when the text may name a
+// #project, since the task then need not end up in the Inbox.
+function provisionalTask(text, inboxTasks, stamp) {
+  if (/(^|\s)#\S/.test(text))
+    return null;
+  var top = inboxTasks.reduce(function (max, t) {
+    return Math.max(max, t.childOrder);
+  }, 0);
+  return normalizeTask({id: PROVISIONAL + stamp, content: String(text).trim(), childOrder: top + 1});
+}
+
+// The provisional row becomes the created task in place, or goes away when
+// there is none. `td add` prints no childOrder, so the row keeps its own.
+function settleAdd(tasks, provisionalId, created) {
+  var next = [];
+  tasks.forEach(function (t) {
+    if (t.id !== provisionalId)
+      next.push(t);
+    else if (created)
+      next.push(Object.assign(normalizeTask(created), {childOrder: t.childOrder}));
+  });
+  return next;
+}
+
+// Adds a created task to a dated view that runs up to `lastDay`. `td` leaves out
+// tasks assigned to others; whose an assigned one is, only the refetch can tell.
+function addDated(tasks, created, lastDay) {
+  var day = dueDay(created);
+  if (!day || day > lastDay || created.responsibleUid)
+    return tasks;
+  return tasks.concat([normalizeTask(created)]);
+}
+
+// Sets `fields` on one task. With `expected`, only the fields that still hold
+// that value: a rollback must not undo something newer.
+function patchTask(tasks, id, fields, expected) {
+  return tasks.map(function (t) {
+    if (t.id !== id)
+      return t;
+    var next = Object.assign({}, t);
+    Object.keys(fields).forEach(function (k) {
+      if (!expected || t[k] === expected[k])
+        next[k] = fields[k];
+    });
+    return next;
   });
 }
 
@@ -336,21 +393,34 @@ function quickAddArgs(text) {
   return trimmed ? ["add", "--json", "--", trimmed] : null;
 }
 
-// `td task update` for the fields that changed; null if there is nothing to send
-// or the title is empty. Values are bound with `=`, so a leading dash isn't read
-// as a flag. An empty description has to go through stdin: td drops an empty
-// --description. runTd closes stdin, so td reads EOF, i.e. "".
-function updateTaskArgs(task, content, description) {
+// The edited fields that differ from the task; null if none do or the title is
+// empty.
+function changedFields(task, content, description) {
   var title = String(content).trim();
   var desc = String(description).trim();
   if (!title)
     return null;
-  var changes = [];
+  var changes = {};
   if (title !== task.content.trim())
-    changes.push("--content=" + title);
+    changes.content = title;
   if (desc !== task.description.trim())
-    changes.push(desc ? "--description=" + desc : "--stdin");
-  return changes.length ? ["task", "update", "id:" + task.id].concat(changes, ["--json"]) : null;
+    changes.description = desc;
+  return Object.keys(changes).length ? changes : null;
+}
+
+// `td task update` for changedFields. Values are bound with `=`, so a leading dash isn't read
+// as a flag. An empty description has to go through stdin: td drops an empty
+// --description. runTd closes stdin, so td reads EOF, i.e. "".
+function updateTaskArgs(task, content, description) {
+  var changes = changedFields(task, content, description);
+  if (!changes)
+    return null;
+  var args = ["task", "update", "id:" + task.id];
+  if (changes.content !== undefined)
+    args.push("--content=" + changes.content);
+  if (changes.description !== undefined)
+    args.push(changes.description ? "--description=" + changes.description : "--stdin");
+  return args.concat(["--json"]);
 }
 
 function orderArgs(change) {
