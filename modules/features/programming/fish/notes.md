@@ -43,6 +43,8 @@ as a login shell.
 bare "command not found" even with `hcloud` installed, and its hints use
 `nix-env -iA`, which does not fit a flake-managed machine.
 
+> **[2026-12-25]** The costs below are gone, see the "package list" entry.
+
 **Costs, measured on desktopNixos:** `nix search` takes 1.6 s and 50 MB with the
 eval cache warm, 22 s and 4.5 GB without it. The cache key is the pinned nixpkgs,
 so every nixpkgs bump makes the next miss cold. Hence the 3 s budget and the
@@ -57,3 +59,17 @@ case): there the hint tells you to run `nix search` by hand.
 full one (113 MB) each mistyped command cost over a second. The handler only
 looks up `/bin/<name>`, which is all the small one (1.8 MB, the one `comma`
 uses) contains. `nix-locate` typed by hand still searches the full database.
+
+## 2026-12-25 — The package list is made at build time, not by `nix search`
+
+**Why:** a name no package ships went to `nix search`: 1.2 s every time, 20 s and
+4.6 GB after each nixpkgs bump, and nothing at all on the VPS (too little memory).
+The nixpkgs of a system generation never changes, so its list of names and
+descriptions (1.9 MB) is now a derivation and the handler greps it.
+
+**Cost:** one 9 s, 2.2 GB evaluation per nixpkgs bump, on whichever machine builds
+first; `flake.cachePackages` shares the result. If a bump makes `nix search` itself
+fail, this derivation fails and so does the system build.
+
+**Differs from `nix search`:** that also matches the hidden prefix
+`legacyPackages.x86_64-linux.`, so `age` or `linux` used to match every package.

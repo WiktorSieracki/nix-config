@@ -1,23 +1,53 @@
 {inputs, ...}: let
-  # Built from arguments so the feature test can run it against stub data: a VM
-  # has neither the nix-index database nor a nixpkgs to search.
+  # Every top-level nixpkgs package as attr <TAB> pname <TAB> description: what
+  # `nix search nixpkgs` reads, evaluated once per nixpkgs instead of at the
+  # prompt. Package sets become {}, which keeps `nix search` out of them and
+  # halves the evaluation (9 s, 2.2 GB).
+  packageListFor = pkgs:
+    pkgs.runCommand "nixpkgs-package-list.tsv" {
+      nativeBuildInputs = [pkgs.jq];
+      meta.license = pkgs.lib.licenses.mit; # the descriptions are nixpkgs' own
+      topLevel = ''
+        {
+          legacyPackages.system = builtins.mapAttrs
+            (_: p: if p.type or null == "derivation" then p else {})
+            (import ${inputs.nixpkgs} {
+              system = "${pkgs.stdenv.hostPlatform.system}";
+              config = {};
+              overlays = [];
+            });
+        }
+      '';
+      passAsFile = ["topLevel"];
+    } ''
+      set -o pipefail
+      export HOME=$TMPDIR NIX_STATE_DIR=$TMPDIR/nix
+      ${pkgs.nix}/bin/nix --extra-experimental-features "nix-command flakes" --store dummy:// \
+        search --offline --quiet --json -f "$topLevelPath" "" . |
+        jq -r '
+          to_entries[]
+          | [(.key | ltrimstr("legacyPackages.system.")), .value.pname,
+             (.value.description | gsub("\\s+"; " "))]
+          | @tsv
+        ' > $out
+    '';
+
+  # Built from arguments so the feature test can run it against stub data.
   mkCommandNotFound = {
     pkgs,
-    nix,
     nixIndex,
+    packageList ? packageListFor pkgs,
   }:
     pkgs.writeShellApplication {
       name = "fish-command-not-found";
       runtimeInputs = [
-        nix
         nixIndex
         pkgs.coreutils
         pkgs.gawk
         pkgs.gnugrep
         pkgs.gnused
-        pkgs.jq
-        pkgs.util-linux
       ];
+      runtimeEnv.PACKAGE_LIST = packageList;
       text = builtins.readFile ./command-not-found.sh;
     };
 in {
@@ -40,7 +70,6 @@ in {
       programs.fish.interactiveShellInit = let
         commandNotFound = mkCommandNotFound {
           inherit pkgs;
-          nix = config.nix.package;
           # Only /bin is ever looked up here, and the small database holds just
           # that: 20 ms instead of over a second. `nix-locate` keeps the full one.
           nixIndex =
@@ -111,8 +140,10 @@ in {
     };
   };
 
-  # Fish shell: system-level programs.fish.enable + a nix-index/nix-search
-  # command-not-found handler,
+  # Free text only, but every machine would otherwise evaluate nixpkgs for it.
+  flake.cachePackages.nixpkgs-package-list = packageListFor;
+
+  # Fish shell: system-level programs.fish.enable + a command-not-found handler,
   # HM direnv + plugins. Login-shell assignment lives in flake.meta.users.
   flake.featureMeta.fish = {
     requires = [];
@@ -142,32 +173,25 @@ in {
             */bin/exactcmd*) printf '%s\n' tests.exactcmd.out neo-exactcmd.out exactcmd.out ;;
           esac
         '';
-        stubNix = pkgs.writeShellScriptBin "nix" ''
-          case "$*" in
-            *coldcmd*) exec sleep 60 ;;
-            *hetzner*) cat <<'JSON'
-          {
-            "legacyPackages.x86_64-linux.fakecloud": {"description": "CLI for Hetzner Cloud", "pname": "fakecloud", "version": "1"},
-            "legacyPackages.x86_64-linux.lazyhetzner": {"description": "TUI", "pname": "lazyhetzner", "version": "1"},
-            "legacyPackages.x86_64-linux.python3Packages.hetzner": {"description": "duplicate", "pname": "hetzner", "version": "1"}
-          }
-          JSON
-              ;;
-            *) echo '{}' ;;
-          esac
-        '';
+        stubList = pkgs.writeText "stub-package-list.tsv" (
+          pkgs.lib.concatMapStrings (row: pkgs.lib.concatStringsSep "\t" row + "\n") [
+            ["lazyhetzner" "lazyhetzner" "TUI"]
+            ["fakecloud" "fakecloud" "CLI for Hetzner Cloud"]
+            ["renamed_1" "Pname.Only" "A c++ [tool]"]
+          ]
+        );
       in {
         # The real wiring (fish -> handler) gets the stub nix-locate...
         programs.nix-index.package = stubLocate;
         environment.etc."fish-init-with-database".text =
           withDatabase.config.programs.fish.interactiveShellInit;
-        # ...and the search branch, which needs a stub nix, runs directly.
+        # ...and the search branch, on a stub package list, runs directly.
         environment.systemPackages = [
           (pkgs.writeShellScriptBin "fakecloud" "")
           (mkCommandNotFound {
             inherit pkgs;
-            nix = stubNix;
             nixIndex = stubLocate;
+            packageList = stubList;
           })
         ];
       })
@@ -193,21 +217,30 @@ in {
       out = in_tty(f"{handler} cowsay")
       assert "nix shell nixpkgs#cowsay -c cowsay" in out, out
 
-      # Description search: the installed command leads, duplicates are dropped.
+      # Description search: the installed command leads.
       out = in_tty("fish-command-not-found hetzner")
       assert "Installed, did you mean:" in out, out
       assert "fakecloud" in out and "nix shell nixpkgs#lazyhetzner" in out, out
       assert out.index("fakecloud") < out.index("lazyhetzner"), out
-      assert "python3Packages" not in out, out
+
+      # Like `nix search`: any case, pname too, and special characters are text.
+      for word in ["HETZNER", "pname.only", "c++", "[tool]"]:
+          out = in_tty(f"fish-command-not-found \"{word}\"")
+          assert "nix shell nixpkgs#" in out, (word, out)
+      out = in_tty("fish-command-not-found pnameXonly")
+      assert "nixpkgs#" not in out, out
+
+      # The real list, made from the pinned nixpkgs: whole, without package sets,
+      # and it needs no nix, network or writable home.
+      package_list = machine.succeed(f"sed -n 's/^PACKAGE_LIST=//p' {handler}").strip()
+      assert int(machine.succeed(f"wc -l < {package_list}")) > 20000
+      machine.fail(f"cut -f1 {package_list} | grep -F .")
+      out = in_tty(f"env HOME=/proc unshare -n {handler} hetzner")
+      assert "nix shell nixpkgs#hcloud" in out, out
 
       # No match anywhere: nothing but the plain message.
       out = in_tty("fish-command-not-found nosuchcmdzz")
       assert out.strip() == "nosuchcmdzz: command not found", out
-
-      # Cold cache on a small machine: the eval is killed, not left to OOM it.
-      out = in_tty("fish-command-not-found coldcmd")
-      assert "nix search nixpkgs coldcmd" in out, out
-      machine.fail("pgrep -f 'sleep 60'")
 
       # Outside a terminal (pipes, scripts): plain message, instantly.
       status, out = machine.execute("fish-command-not-found exactcmd 2>&1 | cat")
