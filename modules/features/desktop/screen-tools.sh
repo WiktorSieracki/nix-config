@@ -19,15 +19,33 @@ record() {
   dir="$(xdg-user-dir VIDEOS)/Recordings"
   mkdir -p "$dir"
   file="$dir/$(date +%Y-%m-%d_%H-%M-%S).mp4"
-  # H.264 with 4:2:0 color (what browsers and chats play) needs even dimensions.
-  # A constant frame rate without damage tracking, because otherwise it waits for
-  # the screen to change and, on a still one, neither records nor stops.
-  wf-recorder --no-damage --framerate 30 -g "$region" -f "$file" -c libx264 -x yuv420p \
-    -F "crop=trunc(iw/2)*2:trunc(ih/2)*2" &
-  pid=$!
-  echo "$pid" >"$state"
+  encode() {
+    # H.264 with 4:2:0 color (what browsers and chats play) needs even dimensions.
+    # A constant frame rate without damage tracking, because otherwise it waits for
+    # the screen to change and, on a still one, neither records nor stops.
+    # --overwrite, because the second attempt would otherwise ask about the file.
+    wf-recorder --overwrite --no-damage --framerate 30 -g "$region" -f "$file" \
+      -F "crop=trunc(iw/2)*2:trunc(ih/2)*2" "$@" &
+    pid=$!
+    echo "$pid" >"$state"
+  }
+  # The recording itself is the test whether NVENC works: when the encoder does
+  # not open (driver updated without a reboot, no session or memory left, region
+  # too small or too big), wf-recorder exits with an error before it creates the
+  # file, and the processor takes over.
+  local nvenc=false status=0
+  if [ -e /dev/nvidiactl ]; then
+    nvenc=true
+    encode -c h264_nvenc -x bgr0 -p profile=high -p rc=vbr -p cq=25 -p b=0
+  else
+    encode -c libx264 -x yuv420p
+  fi
   notify "Recording" "Press the shortcut again to stop."
-  wait "$pid" || true
+  wait "$pid" || status=$?
+  if $nvenc && [ "$status" -ne 0 ] && [ ! -s "$file" ]; then
+    encode -c libx264 -x yuv420p
+    wait "$pid" || true
+  fi
   rm -f "$state"
   if [ -s "$file" ]; then
     printf 'file://%s\r\n' "$file" | wl-copy --type text/uri-list

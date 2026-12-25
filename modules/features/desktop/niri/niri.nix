@@ -371,6 +371,15 @@ in {
   # the binaries `provides` names carry the Tier-1 assertion; the script pins
   # the portal routing on top.
   flake.featureTests.niri = {
+    # For the recording: sway draws in software, niri needs a GPU.
+    extraNixosModules = [
+      ({pkgs, ...}: {
+        environment.systemPackages = [
+          pkgs.sway
+          self.packages.${pkgs.stdenv.hostPlatform.system}.screen-tools
+        ];
+      })
+    ];
     testScript = ''
       # Nothing of a feature this machine does not enable: its package would be
       # part of every niri system, and its key would open a program nobody chose.
@@ -385,6 +394,32 @@ in {
           "grep -qx 'org.freedesktop.impl.portal.ScreenCast=gnome' "
           "/etc/xdg/xdg-desktop-portal/niri-portals.conf"
       )
+
+      # An NVIDIA card whose encoder does not open (driver updated without a
+      # reboot, no memory left) must not cost a recording: libx264 takes over.
+      machine.succeed(
+          "touch /dev/nvidiactl && mkdir -m 700 /run/recording",
+          # A fixed region instead of the one a person drags with slurp.
+          "sed 's/region=$(slurp)/region=\"0,0 301x201\"/' $(command -v screen-tools) > /run/recording/screen-tools",
+          "chmod +x /run/recording/screen-tools",
+      )
+      env = "-E PATH=$PATH -E XDG_RUNTIME_DIR=/run/recording -E HOME=/run/recording"
+      machine.succeed(
+          f"systemd-run --unit=recording-sway {env} -E WLR_BACKENDS=headless -E WLR_RENDERER=pixman "
+          "$(command -v sway) --config /dev/null"
+      )
+      machine.wait_for_file("/run/recording/wayland-1", timeout=60)
+      record = f"{env} -E WAYLAND_DISPLAY=wayland-1 /run/recording/screen-tools record"
+      machine.succeed(f"systemd-run --unit=recording --remain-after-exit {record}")
+      machine.wait_until_succeeds("find /run/recording -name '*.mp4' | grep .", timeout=60)
+      machine.sleep(5)
+      machine.succeed(f"systemd-run --wait {record}")
+      machine.wait_until_succeeds("systemctl show -p SubState recording | grep exited", timeout=60)
+      print(machine.succeed("journalctl -u recording --no-pager"))
+      machine.succeed("journalctl -u recording | grep 'avcodec_open2 failed'")
+      # libx264 signs its files; the index (moov) is written when one is finished.
+      video = machine.succeed("find /run/recording -name '*.mp4'").strip()
+      machine.succeed(f"grep -qa 'x264 - core' {video}", f"grep -qa moov {video}")
     '';
   };
 }
