@@ -877,8 +877,13 @@ so a version bump needs no edit here.
   by hand. For that, build with step 4 of the script removed.
 - **Binaries of other platforms are gone** (onnxruntime ships macOS, Windows and
   ARM next to ours).
-- **`libexec` in the wrapper is one link.** `symlinkJoin` recreated 13 000
-  directories at 4 KiB each, 446 MB on disk that `nix path-info` does not show.
+- **`libexec` in the wrapper is one link.** `symlinkJoin` mirrored the package
+  as 99 000 links and 13 000 directories. A link to a store path is too long to
+  fit in an ext4 inode and takes a 4 KiB block, so that was 446 MB on disk, of
+  which `nix path-info` shows 41 MiB.
+- **Measuring it:** the store hard-links equal files, so rebuilds of one version
+  already shared nearly all of the package; `du` on one path overstates what a
+  garbage collection frees. The wrapper's links were never shared.
 
 ## 2026-12-23 — "?" instead of the icon in the taskbar
 

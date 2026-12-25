@@ -173,8 +173,8 @@
       enableCodex = false;
     };
   in
-    # nixpkgs' `symlinkJoin` only means to wrap `bin/`, but it recreates every
-    # directory of the package, 4 KiB each. One link does for `libexec`.
+    # nixpkgs' `symlinkJoin` only means to wrap `bin/`, but it mirrors the whole
+    # package, 4 KiB of disk per file and directory. One link does for `libexec`.
     full.overrideAttrs (old: {
       buildCommand =
         old.buildCommand
