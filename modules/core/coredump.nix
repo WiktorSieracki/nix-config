@@ -1,7 +1,7 @@
 {config, ...}: {
   # One crashing program must not fill the disk. systemd-coredump streams the
   # whole core to disk before it compresses it and reads the stack trace, and
-  # an Electron app's core is tens of GB of zeros (notes: coredump.md).
+  # an Electron app's core is tens of GB of zeros (notes.md).
   # The larger of the two limits bounds that write, so both are set.
   flake.modules.nixos.nixos.systemd.coredump.settings.Coredump = {
     ProcessSizeMax = "4G";
