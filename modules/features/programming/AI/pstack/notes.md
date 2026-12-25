@@ -59,3 +59,11 @@ instead of their directory name, plus Cursor-only frontmatter keys (`mode`,
 `icon`, `color`, `reminder`) that Claude Code does not list among the keys it
 knows. Neither stopped `/poteto-mode` from resolving, so this is recorded as a
 curiosity, not a defect to patch.
+
+## 2026-12-25 — agents and skills are store copies
+
+Both the skill folders and the two `agents/*.md` files used to be paths into the
+`cursor-plugins` input, which kept its whole source (26.7 MB) in the laptop's
+closure. They now go through `agentSkillsLib.storeCopy`. The agents are copied
+too, not only the skills, because `root + "/agents/…"` referenced the input just
+the same.
