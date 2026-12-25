@@ -1,4 +1,73 @@
-{inputs, ...}: {
+{
+  inputs,
+  self,
+  ...
+}: let
+  # Installed by hand, not by home-manager — see home.activation.noctaliaVscodeTheme.
+  themeId = "noctalia.noctaliatheme";
+
+  # Extension = the file of nix4vscode's index that lists it (data/vscode/data_<n>.json).
+  # Reading 15 files instead of all 128 saves 1.5 s on every evaluation. `null`
+  # reads them all, so a new extension works before its number is known:
+  #   nix eval --raw .#vscodeExtensionShard --apply 'f: f "publisher.name"'
+  extensions = {
+    ${themeId} = 109;
+    # nix
+    "bbenoist.nix" = 18;
+    "jnoortheen.nix-ide" = 127;
+    # frontend
+    "bradlc.vscode-tailwindcss" = 36;
+    "esbenp.prettier-vscode" = 119;
+    "dsznajder.es7-react-js-snippets" = 125;
+    "formulahendry.auto-rename-tag" = 42;
+    # typst
+    "myriad-dreamin.tinymist" = 32;
+    # latex — toolchain comes from the `latex` feature
+    "James-Yu.latex-workshop" = 94;
+    "iamhyc.overleaf-workshop" = 29;
+    # misc
+    "ms-vscode-remote.remote-containers" = 76;
+    "ms-vscode-remote.remote-ssh" = 107;
+    "eamodio.gitlens" = 55;
+    "GitHub.vscode-pull-request-github" = 100;
+    "usernamehw.errorlens" = 67;
+  };
+in {
+  # Looked up here, once, for all accounts and hosts, and with our own pkgs:
+  # nix4vscode's overlay parses its whole index (132 MB) again on every call and
+  # brings its own instance of nixpkgs.
+  perSystem = {
+    pkgs,
+    lib,
+    ...
+  }: let
+    index = inputs.nix4vscode + "/data/vscode";
+    shards = lib.attrValues extensions;
+  in {
+    legacyPackages = {
+      vscodeExtensions = import (inputs.nix4vscode + "/nix/forVscodeVersionRaw.nix") {
+        inherit pkgs;
+        extensions = lib.attrNames extensions;
+        dataPath =
+          if builtins.elem null shards
+          then index
+          else
+            # The name shows up in "Extension … not found in …", the error a
+            # wrong number gives.
+            builtins.path {
+              name = "vscode-index-shards-from-vscode.nix";
+              path = index;
+              filter = file: _: builtins.elem (baseNameOf file) (map (n: "data_${toString n}.json") shards);
+            };
+      };
+
+      vscodeExtensionShard = id:
+        lib.findFirst (file: lib.importJSON (index + "/${file}") ? ${lib.toLower id})
+        (throw "nix4vscode does not know the extension '${id}'")
+        (lib.attrNames (builtins.readDir index));
+    };
+  };
+
   flake.menuEntries.vscode = _: [
     {
       group = "System";
@@ -9,10 +78,6 @@
 
   flake.modules = {
     nixos.vscode = {pkgs, ...}: {
-      nixpkgs.overlays = [
-        inputs.nix4vscode.overlays.default
-      ];
-
       environment.systemPackages = with pkgs; [
         alejandra
       ];
@@ -23,45 +88,16 @@
       lib,
       ...
     }: let
-      # The Noctalia theme extension is deliberately NOT in the HM extension
-      # list below — see home.activation.noctaliaVscodeTheme.
-      noctaliaTheme =
-        if pkgs ? nix4vscode
-        then lib.head (pkgs.nix4vscode.forVscode ["Noctalia.noctaliatheme"])
-        else null;
+      byTheme =
+        lib.partition (e: e.vscodeExtUniqueId == themeId)
+        self.legacyPackages.${pkgs.stdenv.hostPlatform.system}.vscodeExtensions;
+      noctaliaTheme = lib.head byTheme.right;
     in {
       programs.vscode = {
         enable = true;
 
         profiles.default = {
-          # Guard with `pkgs ? nix4vscode` so the module degrades gracefully
-          # when the nix4vscode overlay is not applied (e.g. in the feature test VM
-          # where nixpkgs.pkgs is read-only and overlays are ignored).
-          extensions =
-            if pkgs ? nix4vscode
-            then
-              pkgs.nix4vscode.forVscode [
-                # nix
-                "bbenoist.nix"
-                "jnoortheen.nix-ide"
-                # frontend
-                "bradlc.vscode-tailwindcss"
-                "esbenp.prettier-vscode"
-                "dsznajder.es7-react-js-snippets"
-                "formulahendry.auto-rename-tag"
-                # typst
-                "myriad-dreamin.tinymist"
-                # latex — toolchain comes from the `latex` feature
-                "James-Yu.latex-workshop"
-                "iamhyc.overleaf-workshop"
-                # misc
-                "ms-vscode-remote.remote-containers"
-                "ms-vscode-remote.remote-ssh"
-                "eamodio.gitlens"
-                "GitHub.vscode-pull-request-github"
-                "usernamehw.errorlens"
-              ]
-            else [];
+          extensions = byTheme.wrong;
           userSettings = {
             "nix.serverPath" = "nixd";
             "nix.enableLanguageServer" = true;
@@ -124,7 +160,7 @@
       # So we install this one extension ourselves, as a writable versioned copy.
       # The colour file is only seeded when missing — an activation must never
       # clobber what noctalia already rendered into it.
-      home.activation = lib.mkIf (noctaliaTheme != null) {
+      home.activation = {
         noctaliaVscodeTheme = lib.hm.dag.entryAfter ["writeBoundary"] ''
           src=${noctaliaTheme}/share/vscode/extensions/noctalia.noctaliatheme
           dst="$HOME/.vscode/extensions/noctalia.noctaliatheme-${noctaliaTheme.version}"
@@ -156,19 +192,15 @@
   # nix4vscode extensions are fetched from the VS Code marketplace as
   # fixed-output derivations — skip them in the feature test to keep the VM lean
   # and avoid marketplace network deps at test-build time.
-  # The nixos.vscode module sets nixpkgs.overlays but the nixosTest framework
-  # injects pkgs as `nixpkgs.pkgs` (read-only), creating a "defined multiple
-  # times" conflict. We cancel it with lib.mkForce []. The homeManager.vscode
-  # module now guards `pkgs.nix4vscode.forVscode` with `pkgs ? nix4vscode`, so
-  # when the overlay is absent extensions gracefully fall back to [].
   flake.featureTests.vscode = {
     launch = {
       command = "code";
       window = "code";
     };
-    extraNixosModules = [
+    extraHmModules = [
       ({lib, ...}: {
-        nixpkgs.overlays = lib.mkForce [];
+        programs.vscode.profiles.default.extensions = lib.mkForce [];
+        home.activation.noctaliaVscodeTheme = lib.mkForce "";
       })
     ];
   };
