@@ -67,4 +67,6 @@ build. The live ISO and the sandbox switch it off for that reason.
 
 Any symlink made by `nix build -o` is a root wherever it is. One forgotten in
 `/tmp` that points at an old system keeps about 36 GiB alive even when its
-version is gone from the profile, until `nh clean` drops the link after 14 days.
+version is gone from the profile. `nh clean` (4.5.2) drops such links after 14
+days only when they are named `result` or `result-…`; `-o sys` stays until the
+link itself is deleted.
