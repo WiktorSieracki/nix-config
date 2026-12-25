@@ -27,11 +27,11 @@ print_warning() {
 }
 
 # Pull one repository; fails if it could not be updated
-pull_repo() {
+pull_repo() { # pull_repo <dir> [<git remote -v>, if the caller already has it]
     local dir=$1
 
     # Check if the repository has any remote
-    if ! git --git-dir="$dir/.git" --work-tree="$PWD/$dir" remote -v > /dev/null 2>&1; then
+    if [ -z "$2" ] && ! git --git-dir="$dir/.git" --work-tree="$PWD/$dir" remote -v > /dev/null 2>&1; then
         print_error "No remote configured for $dir"
         return 1
     fi
@@ -56,16 +56,24 @@ pull_repo() {
     fi
 }
 
-# The ssh server a repository is pulled from, or nothing
-ssh_host() {
-    local url host
-    url=$(git --git-dir="$1/.git" remote get-url origin 2> /dev/null)
+# cat, without starting a process
+print_file() {
+    local text
+    IFS= read -r -d '' text < "$1"
+    printf '%s' "$text"
+}
+
+# Set $host to the ssh server origin is on, or to nothing
+find_host() { # find_host <git remote -v>
+    local url=""
+    host=""
+    [[ $'\n'$1 =~ $'\norigin\t'([^$'\n']*)' (fetch)' ]] && url=${BASH_REMATCH[1]}
     case $url in
         ssh://* | git+ssh://* | ssh+git://*) host=${url#*://} host=${host%%/*} ;;
         *://* | *::* | /* | .*) return ;;
         *:*) host=${url%%:*} ;;
     esac
-    [[ $host == */* ]] || echo "${host##*@}"
+    if [[ $host == */* ]]; then host=""; else host=${host##*@}; fi
 }
 
 # Wait until a job may connect to its ssh server; fails if ssh is known to ask
@@ -105,7 +113,7 @@ leave_host() { # leave_host <host> <reason to pull again>
 #           so their askpass only takes a note and refuses.
 #   busy    the ssh server dropped the connection before the login.
 pull_in_background() {
-    local index dir host result again=""
+    local index dir remotes host result again=""
 
     export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$tmp/askpass"
     export SSH_ASKPASS="$tmp/askpass" SSH_ASKPASS_REQUIRE=force
@@ -113,7 +121,8 @@ pull_in_background() {
     while [ $# -gt 0 ]; do
         index=$1 dir=$2
         shift 2
-        host=$(ssh_host "$dir")
+        remotes=$(git --git-dir="$dir/.git" --work-tree="$PWD/$dir" remote -v 2> /dev/null)
+        find_host "$remotes"
         if [ -n "$again" ]; then
             :
         elif ! enter_host "$host" "$index"; then
@@ -122,9 +131,9 @@ pull_in_background() {
         else
             export PULL_PROMPTED="$tmp/$index.prompted"
             if [ -n "$one_stream" ]; then
-                pull_repo "$dir" > "$tmp/$index.out" 2>&1
+                pull_repo "$dir" "$remotes" > "$tmp/$index.out" 2>&1
             else
-                pull_repo "$dir" > "$tmp/$index.out" 2> "$tmp/$index.err"
+                pull_repo "$dir" "$remotes" > "$tmp/$index.out" 2> "$tmp/$index.err"
             fi
             result=$?
             if [ $result -ne 0 ]; then
@@ -211,7 +220,7 @@ if [ ${#repos[@]} -gt 0 ]; then
     fi
 
     export -f print_error print_success print_warning pull_repo
-    export -f ssh_host enter_host leave_host pull_in_background
+    export -f find_host enter_host leave_host pull_in_background
     export tmp one_stream
 
     # Directories can share one repository (a symlink, git-new-workdir). Pulling
@@ -261,8 +270,8 @@ for index in "${!repos[@]}"; do
             result=$?
             ;;
         *)
-            cat "$tmp/$index.out"
-            [ -n "$one_stream" ] || cat "$tmp/$index.err" >&2
+            print_file "$tmp/$index.out"
+            [ -n "$one_stream" ] || print_file "$tmp/$index.err" >&2
             ;;
     esac
 
