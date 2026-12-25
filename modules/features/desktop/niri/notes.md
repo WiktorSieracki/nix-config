@@ -123,3 +123,22 @@ SIGINT.
 Time from the key press until the window is mapped, measured in nested niri:
 ghostty about 200 ms (GTK startup; over 400 ms the first time), foot about 40 ms.
 The list is opened to be glanced at, so it deviates from the default terminal.
+
+## Screen recording encodes on the NVIDIA card when it can (2026-12-25)
+
+`screen-tools.sh` starts the recording with `h264_nvenc`. There is no separate
+probe: wf-recorder opens the encoder before it creates the file, so a failure
+(driver mismatch, session limit, memory, region under about 145x49 or wider than
+4096) ends it with an error and no file, and the script starts again with
+libx264, about 0.2 s later (measured: 0.3 s from the shortcut to the first frame,
+0.1 s when the card works). Without `/dev/nvidiactl` it uses libx264 at once.
+**`-x bgr0`, not `yuv420p`**: the card converts the colors itself. That saves
+processor time, and the file says how its colors are coded. The libx264 path
+marks limited-range colors as full range, so black plays back as dark gray.
+**Limit**: what remains is wf-recorder copying every frame through main memory.
+Only its VAAPI path avoids that; it is untested here.
+**Stopping**: the second key press signals the recording run (USR1), not
+wf-recorder, so a stop also counts while NVENC fails to start.
+**An encoder that dies mid-recording** does not end wf-recorder: it logs `error
+sending a frame for encoding` per lost frame and exits 0, like after a normal
+stop. The script reads its log for that and says that the recording ended early.
