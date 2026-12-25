@@ -31,7 +31,7 @@
   # the pin once nixpkgs catches up (notes.md, "Updating").
   version = "0.1.17";
   srcHash = "sha256-S9Rq49GulW3bryT66IfT1wvAtw5zswnT8JvfPwgxazM=";
-  pnpmDepsHash = "sha256-uZe2r1Y2Lu5N4tuNE9YI656ci/+FU+k4+kWZfKakBwg=";
+  pnpmDepsHash = "sha256-RZpG/aJnwXKmZyJvi1EUPCh+hmWuQ8GDNKpDD90yekA=";
   resourceMonitorCargoHash = "sha256-QartZALjE2BxgfKcV3CJjtG6oSNE/Vcbz2ESx1UrRbk=";
 
   # Electron on Linux keeps the app's safeStorage key in the keyring under the

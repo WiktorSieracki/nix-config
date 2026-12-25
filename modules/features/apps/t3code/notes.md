@@ -856,6 +856,15 @@ the same `postFixup`, so it can go once the pin moves past that. The
 sourced. It is not a version workaround: dropping it orphans the saved
 environments again.
 
+## 2026-12-25 — `pnpmDepsHash` changed without a version bump
+
+Fetching the dependencies of 0.1.17 again gives another hash than on 2026-12-23,
+the same one on two CI runners and on the desktop. Caches had hidden it: only a
+change that rebuilds the package fetches them. The cause is unknown, no copy of
+the old output was left to compare. Before taking the new hash, the fetched store
+was checked: all 1721 packages in its index have a sha512 that upstream's
+`pnpm-lock.yaml` lists, and all 85067 files match the hash in their name.
+
 ## 2026-12-25 — only the runtime is installed (`prune-runtime.mjs`)
 
 nixpkgs' `installPhase` copies the whole monorepo's `node_modules`: 2.6 GB, of
