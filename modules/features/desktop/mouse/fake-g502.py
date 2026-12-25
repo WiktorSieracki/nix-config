@@ -1,11 +1,13 @@
 """Plug in a virtual G502 HERO for as long as this process runs.
 
 A uhid device gets the same HID name (bus, vendor, product) as the real mouse,
-so the kernel makes a hidraw node for it and udev sees the same event.
+so the kernel makes a hidraw node for it and udev sees the same event. Like the
+real one it has two interfaces, i.e. two HID devices with a hidraw node each.
 It does not answer HID++, so the real ratbagd never lists it.
 """
 
 import os
+import select
 import struct
 
 UHID_CREATE2 = 11
@@ -33,7 +35,9 @@ event = struct.pack(
     DESCRIPTOR,
 )
 
-uhid = os.open("/dev/uhid", os.O_RDWR)
-os.write(uhid, event)
+interfaces = [os.open("/dev/uhid", os.O_RDWR) for _ in range(2)]
+for uhid in interfaces:
+    os.write(uhid, event)
 while True:
-    os.read(uhid, 4380)
+    for uhid in select.select(interfaces, [], [])[0]:
+        os.read(uhid, 4380)

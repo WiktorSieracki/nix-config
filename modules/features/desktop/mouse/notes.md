@@ -41,10 +41,15 @@ starts it through `SYSTEMD_WANTS`, at boot and on every plug-in. No mouse, no ru
 - `RemainAfterExit` keeps the unit active, so a `switch` that changes the script
   re-applies it; `StopWhenUnneeded` stops it when the device goes, so the next
   plug-in runs it again.
-- The rule matches the HID name and not USB attributes because the test plugs in
-  a virtual mouse over uhid, which has no USB parent.
-- The virtual mouse does not answer HID++, so only a real one can show that
-  ratbagd lists it in time and that the writes land.
-- A mouse that stays plugged in through the first `switch` to this version has
-  no `SYSTEMD_WANTS` yet: that switch applies the mapping, but later ones do so
-  only after a re-plug, a reboot or `udevadm trigger`.
+- The real mouse registers two HID devices (`….0001` mouse, `….0002` keyboard),
+  a hidraw node each: 82 of 82 boots in the journal, always bus 3. Both want the
+  unit; it runs once. The virtual mouse of the test (uhid) has the same shape,
+  but no USB parent, so the rule matches the HID name.
+- systemd merges a start into a run that is still going, so a mouse that is
+  re-plugged meanwhile would be lost. The script notices (every plug-in gets a
+  new HID number) and starts over.
+- ratbagd 0.18 answers its first call only after it has probed what is plugged
+  in (~0.5 s), so 5 tries are plenty.
+- A mouse that stays plugged in through the first `switch` to this version is
+  re-applied by that switch, but later ones reach it only after a reboot or
+  re-plug. By hand: `g502-apply-buttons`.

@@ -66,17 +66,31 @@
       runtimeInputs = [pkgs.libratbag pkgs.gnugrep pkgs.gawk pkgs.coreutils];
       text = ''
         ratbagctl=''${RATBAGCTL:-ratbagctl} # overridden by the feature test
-        connected() {
+        # The kernel numbers every plug-in anew: 0003:046D:C08B.0001, .0003, ...
+        mouse() {
           local devices=(/sys/bus/hid/devices/${hidId}.*)
-          [ -e "''${devices[0]}" ]
+          [ ! -e "''${devices[0]}" ] || echo "''${devices[0]}"
         }
-        # ratbagd may need a moment to list a mouse that was just plugged in.
+        plugged=$(mouse)
+        if [ -z "$plugged" ]; then
+          echo "G502 not connected; skipping button remap"
+          exit 0
+        fi
+        # systemd starts no second run while this one lasts, so a mouse that left
+        # and came back meanwhile is ours to do. One that only left is no error.
+        finish() {
+          local code=$? now
+          now=$(mouse)
+          [ -n "$now" ] || exit 0
+          [ "$now" = "$plugged" ] || exec "$0"
+          exit "$code"
+        }
+        trap finish EXIT
+
+        # ratbagd answers after it has probed the mouse (~0.5 s), but one that
+        # already runs may hear of a new mouse later than we do.
         dev=""
-        for _ in $(seq 1 30); do
-          if ! connected; then
-            echo "G502 not connected; skipping button remap"
-            exit 0
-          fi
+        for _ in $(seq 1 5); do
           dev=$("$ratbagctl" list 2>/dev/null | grep -iF 'G502 HERO' | head -n1 | cut -d: -f1 || true)
           [ -n "$dev" ] && break
           sleep 1
@@ -153,6 +167,8 @@
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
+        # A ratbagd that hangs must not hold up a `switch`.
+        TimeoutStartSec = 30;
         ExecStart = "${applyButtons}/bin/g502-apply-buttons";
       };
     };
@@ -181,8 +197,9 @@
         fakeRatbagctl = pkgs.writeShellScriptBin "fake-ratbagctl" ''
           case "$*" in
             list) [ -e /tmp/not-listed ] || echo "fake-mouse:       Logitech G502 HERO Gaming Mouse" ;;
-            *" info") cat "$FAKE_INFO" ;;
-            *) echo "$*" >> /tmp/ratbag.log ;;
+            # /tmp/hold keeps a run here; /tmp/broken fails the next write.
+            *" info") while [ -e /tmp/hold ]; do sleep 0.1; done; cat "$FAKE_INFO" ;;
+            *) ! rm /tmp/broken 2>/dev/null || exit 1; echo "$*" >> /tmp/ratbag.log ;;
           esac
         '';
       in {
@@ -204,6 +221,8 @@
       })
     ];
     testScript = ''
+      from datetime import timedelta
+
       # ratbagd is dbus-activated and has no physical device to bind to here, so
       # it can't be waited on — but the unit must be installed.
       machine.succeed("systemctl cat ratbagd.service")
@@ -212,13 +231,18 @@
 
       def plug():
           machine.succeed("systemd-run --collect --unit=fake-g502 fake-g502")
+          machine.wait_until_succeeds("test $(ls /sys/bus/hid/devices | grep -c C08B) = 2")
+          machine.succeed("udevadm settle")
 
       def unplug():
           machine.succeed("systemctl stop fake-g502")
-          machine.wait_until_succeeds(f"systemctl show -p ActiveState {UNIT} | grep -x ActiveState=inactive")
+          wait_for("inactive")
+
+      def wait_for(state):
+          machine.wait_until_succeeds(f"systemctl show -p ActiveState {UNIT} | grep -x ActiveState={state}", timeout=timedelta(minutes=1))
 
       def expect_applied(why):
-          machine.wait_for_unit(UNIT)
+          wait_for("active")
           calls = machine.succeed("cat /tmp/ratbag.log; rm /tmp/ratbag.log").splitlines()
           assert len(calls) == 7, f"{why}: expected one run of the unit, got {calls}"
 
@@ -236,14 +260,35 @@
           machine.succeed("test ! -e /tmp/ratbag.log")
           unplug()
 
-      # ratbagd that lists the mouse late, and a mouse that leaves meanwhile.
+      # Unplugged in the middle of a run that then fails: not a failed unit.
+      machine.succeed("touch /tmp/hold /tmp/broken")
+      plug()
+      wait_for("activating")
+      machine.succeed("systemctl stop fake-g502; rm /tmp/hold")
+      wait_for("inactive")
+      machine.succeed(f"systemctl show -p Result {UNIT} | grep -x Result=success")
+
+      # The same, but plugged in again before the run fails: no plug-in is lost.
+      machine.succeed("touch /tmp/hold /tmp/broken")
+      plug()
+      wait_for("activating")
+      machine.succeed("systemctl stop fake-g502")
+      plug()
+      wait_for("activating")
+      machine.succeed("rm /tmp/hold")
+      expect_applied("re-plug during a run")
+      unplug()
+
+      # A failure with the mouse still there is a real one.
+      machine.succeed("touch /tmp/broken")
+      plug()
+      wait_for("failed")
+      machine.succeed("systemctl stop fake-g502")
+
+      # ratbagd that lists the mouse late.
       machine.succeed("touch /tmp/not-listed")
       plug()
-      machine.wait_until_succeeds(f"systemctl show -p ActiveState {UNIT} | grep -x ActiveState=activating")
-      unplug()
-      machine.succeed(f"systemctl show -p Result {UNIT} | grep -x Result=success")
-      plug()
-      machine.wait_until_succeeds(f"systemctl show -p ActiveState {UNIT} | grep -x ActiveState=activating")
+      wait_for("activating")
       machine.succeed("rm /tmp/not-listed")
       expect_applied("late ratbagd")
 
