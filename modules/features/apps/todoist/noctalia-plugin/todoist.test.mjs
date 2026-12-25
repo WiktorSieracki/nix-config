@@ -270,6 +270,65 @@ test("updateTaskArgs refuses an empty title", () => {
   assert.equal(T.updateTaskArgs(task({content: "Old"}), "  ", "New"), null);
 });
 
+test("changedFields names the edited fields, null when there are none", () => {
+  const t = task({content: "Old", description: "Desc"});
+  assert.deepEqual(plain(T.changedFields(t, " New ", "Desc\n")), {content: "New"});
+  assert.deepEqual(plain(T.changedFields(t, "Old", "")), {description: ""});
+  assert.equal(T.changedFields(t, "Old", "Desc"), null);
+  assert.equal(T.changedFields(t, " ", "Other"), null);
+});
+
+test("patchTask shows an edit, and a rollback leaves newer values alone", () => {
+  const tasks = [task({id: "a", content: "Old", description: "D"}), task({id: "b", content: "Old"})];
+  const edited = T.patchTask(tasks, "a", {content: "New", description: "E"});
+  assert.deepEqual(plain(edited.map((t) => t.content)), ["New", "Old"]);
+  assert.equal(tasks[0].content, "Old");
+  assert.deepEqual(plain(T.patchTask(edited, "a", {content: "Old", description: "D"}, {content: "New", description: "E"})), plain(tasks));
+  const newer = T.patchTask(edited, "a", {content: "Newer"});
+  const back = T.patchTask(newer, "a", {content: "Old", description: "D"}, {content: "New", description: "E"});
+  assert.deepEqual([back[0].content, back[0].description], ["Newer", "D"]);
+});
+
+test("provisionalTask puts the typed text on top of the Inbox", () => {
+  const inbox = [task({id: "a", childOrder: 4}), task({id: "b", childOrder: 9})];
+  const row = T.provisionalTask(" Buy milk tomorrow p1 @home ", inbox, 7);
+  assert.equal(row.content, "Buy milk tomorrow p1 @home");
+  assert.equal(row.due, null);
+  assert.equal(T.isProvisional(row), true);
+  assert.equal(T.isProvisional(inbox[0]), false);
+  assert.equal(T.buildRows("inbox", [...inbox, row], "2026-12-25")[0].key, row.id);
+  assert.equal(T.canReorder([...inbox, row]), false);
+  assert.equal(T.countActive([...inbox, row], [], {}, "2026-12-25").total, 3);
+});
+
+test("provisionalTask stays out when a #project may take the task elsewhere", () => {
+  assert.equal(T.provisionalTask("Buy milk #Shopping", [], 1), null);
+  assert.equal(T.provisionalTask("#Shopping milk", [], 1), null);
+  assert.equal(T.provisionalTask("Learn C# today", [], 1).childOrder, 1);
+});
+
+test("settleAdd swaps the provisional row for the created task, or drops it", () => {
+  const inbox = [task({id: "a", childOrder: 1})];
+  const row = T.provisionalTask("Milk today", inbox, 1);
+  const created = task({id: "n", content: "Milk", due: due("2026-12-25")});
+  const done = T.settleAdd([row, ...inbox], row.id, created);
+  assert.deepEqual(plain(done.map((t) => [t.id, t.content, t.childOrder])), [["n", "Milk", 2], ["a", "Task", 1]]);
+  assert.deepEqual(plain(T.settleAdd([row, ...inbox], row.id, null)), plain(inbox));
+});
+
+test("addDated adds a created task only to a view that covers its day", () => {
+  const ids = (created) => plain(T.addDated([task({id: "a"})], created, "2026-12-25").map((t) => t.id));
+  assert.deepEqual(ids(task({id: "n", due: due("2026-12-25T10:00:00")})), ["a", "n"]);
+  assert.deepEqual(ids(task({id: "n", due: due("2026-12-26")})), ["a"]);
+  assert.deepEqual(ids(task({id: "n"})), ["a"]);
+  assert.deepEqual(ids(task({id: "n", due: due("2026-12-25"), responsibleUid: "u"})), ["a"]);
+});
+
+test("writeError warns that a timed-out write may have gone through", () => {
+  assert.match(T.writeError(T.TIMED_OUT, "No answer from td in 30 s"), /^No answer from td in 30 s\. .*check the list/);
+  assert.equal(T.writeError(1, "fetch failed"), "fetch failed");
+});
+
 test("priorityColor follows Todoist's palette (API 4 == p1)", () => {
   assert.equal(T.priorityColor(4), "#d1453b");
   assert.equal(T.priorityColor(3), "#eb8909");
