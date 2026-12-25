@@ -856,6 +856,30 @@ the same `postFixup`, so it can go once the pin moves past that. The
 sourced. It is not a version workaround: dropping it orphans the saved
 environments again.
 
+## 2026-12-25 — only the runtime is installed (`prune-runtime.mjs`)
+
+nixpkgs' `installPhase` copies the whole monorepo's `node_modules`: 2.6 GB, of
+which the app runs 0.2 GB. The bundler inlines everything except the packages
+upstream lists in `scripts/lib/cli-external-packages.ts` and
+`desktop-external-packages.ts`; upstream's own releases install only those. The
+script starts from the same two lists and keeps their production dependencies,
+so a version bump needs no edit here.
+
+- **When it fails the build**, it names the package and the file that loads it.
+  "the prune removed packages the bundles load": upstream left a package out of
+  the bundle without listing it. "not installed": a listed package is missing.
+  Only imports written as a literal are seen; a computed one is not.
+- **Peer dependencies** are kept only when the package's code loads them.
+  `electron-webauthn` names `typescript` (24 MB) as a peer for its types.
+- **Source maps are gone** (372 MiB), as in upstream's releases. The server never
+  enabled them, so its stack traces are the same minified ones as before; what is
+  lost is readable source in the browser's DevTools, and mapping a server trace
+  by hand. For that, build with step 4 of the script removed.
+- **Binaries of other platforms are gone** (onnxruntime ships macOS, Windows and
+  ARM next to ours).
+- **`libexec` in the wrapper is one link.** `symlinkJoin` recreated 13 000
+  directories at 4 KiB each, 446 MB on disk that `nix path-info` does not show.
+
 ## 2026-12-23 — "?" instead of the icon in the taskbar
 
 On every start the app writes `~/.local/share/applications/com.t3tools.T3Code.desktop`,
