@@ -32,7 +32,8 @@
     imports = [inputs.nix-index-database.nixosModules.nix-index];
     programs.nix-index-database.comma.enable = true;
 
-    nixpkgs.config.allowUnfree = true;
+    # A default: hosts from mkSystems get ready-made pkgs that already allow it.
+    nixpkgs.config = lib.mkDefault {allowUnfree = true;};
     nix.settings.experimental-features = [
       "nix-command"
       "flakes"

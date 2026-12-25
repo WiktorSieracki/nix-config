@@ -2,6 +2,7 @@
   lib,
   config,
   inputs,
+  withSystem,
   ...
 }: let
   mkNixos = system: cls: name:
@@ -13,6 +14,12 @@
         {
           networking.hostName = lib.mkDefault name;
           nixpkgs.hostPlatform = lib.mkDefault system;
+          # The flake's own instance (parts.nix) instead of a second one for the
+          # host: `self.packages.*` (niri, noctalia, ...) already uses it. NixOS
+          # fails if anything still sets nixpkgs.config; an overlay works, but
+          # brings the second instance back.
+          nixpkgs.pkgs = withSystem system ({pkgs, ...}: pkgs);
+          nixpkgs.config = {};
           # The commit a generation was built from, shown by `nixos-version
           # --configuration-revision` and `nixos-rebuild list-generations`, so
           # "which commit was the last good one" has an answer. A build from a
