@@ -137,3 +137,8 @@ processor time, and the file says how its colors are coded. The libx264 path
 marks limited-range colors as full range, so black plays back as dark gray.
 **Limit**: what remains is wf-recorder copying every frame through main memory.
 Only its VAAPI path avoids that; it is untested here.
+**Stopping**: the second key press signals the recording run (USR1), not
+wf-recorder, so a stop also counts while NVENC fails to start.
+**An encoder that dies mid-recording** does not end wf-recorder: it logs `error
+sending a frame for encoding` per lost frame and exits 0, like after a normal
+stop. The script reads its log for that and says that the recording ended early.

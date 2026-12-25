@@ -417,6 +417,7 @@ in {
       machine.wait_until_succeeds("systemctl show -p SubState recording | grep exited", timeout=60)
       print(machine.succeed("journalctl -u recording --no-pager"))
       machine.succeed("journalctl -u recording | grep 'avcodec_open2 failed'")
+      machine.fail("test -e /run/recording/screen-tools-recording")
       # libx264 signs its files; the index (moov) is written when one is finished.
       video = machine.succeed("find /run/recording -name '*.mp4'").strip()
       machine.succeed(f"grep -qa 'x264 - core' {video}", f"grep -qa moov {video}")
