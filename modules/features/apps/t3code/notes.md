@@ -878,7 +878,7 @@ so a version bump needs no edit here.
 - **Binaries of other platforms are gone** (onnxruntime ships macOS, Windows and
   ARM next to ours).
 - **`libexec` in the wrapper is one link.** `symlinkJoin` mirrored the package
-  as 99 000 links and 13 000 directories. A link to a store path is too long to
+  as 103 000 links and 13 000 directories. A link to a store path is too long to
   fit in an ext4 inode and takes a 4 KiB block, so that was 446 MB on disk, of
   which `nix path-info` shows 41 MiB.
 - **Measuring it:** the store hard-links equal files, so rebuilds of one version
