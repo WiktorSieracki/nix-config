@@ -22,7 +22,11 @@
     (entry "Clean up old versions and free space" "nh clean all --keep-since 14d --keep 5 --ask")
   ];
 
-  flake.modules.nixos.nix = {pkgs, ...}: {
+  flake.modules.nixos.nix = {
+    lib,
+    pkgs,
+    ...
+  }: {
     # Prebuilt nix-index database: enables nix-index (fish's command-not-found
     # hook) with it, and `comma` wrapped to use it — no local `nix-index` run.
     imports = [inputs.nix-index-database.nixosModules.nix-index];
@@ -56,6 +60,12 @@
         extraArgs = "--keep-since 14d --keep 5";
       };
     };
+    # Between two weekly cleanups: when a build or download finds less than
+    # min-free on the store's disk, Nix deletes unrooted paths until max-free
+    # is available. Versions, `result` links and what a running build uses are
+    # roots, so they stay. How the numbers were chosen: notes.md.
+    nix.settings.min-free = lib.mkDefault (5 * 1024 * 1024 * 1024);
+    nix.settings.max-free = lib.mkDefault (20 * 1024 * 1024 * 1024);
     nix.settings.substituters = [
       "https://cache.nixos.org"
       "https://nix-community.cachix.org"
@@ -117,9 +127,36 @@
   # "defined multiple times" error from the allowUnfree setting in the module.
   flake.featureTests.nix = {
     extraNixosModules = [
-      ({lib, ...}: {nixpkgs.config = lib.mkForce {allowUnfree = true;};})
+      ({
+        lib,
+        pkgs,
+        ...
+      }: {
+        nixpkgs.config = lib.mkForce {allowUnfree = true;};
+        # A real (sparse) disk under the store, a bit above min-free: the test
+        # crosses the limit with fallocate, which writes next to nothing.
+        virtualisation.diskSize = 8 * 1024;
+        virtualisation.writableStoreUseTmpfs = false;
+        nix.settings.substituters = lib.mkForce [];
+        # `out` needs `dep`, which nothing but the running build protects.
+        environment.etc."low-space.nix".text = ''
+          {name}: let
+            run = name: script: derivation {
+              inherit name;
+              system = "x86_64-linux";
+              builder = builtins.storePath "${pkgs.runtimeShell}";
+              PATH = "''${builtins.storePath "${pkgs.coreutils}"}/bin";
+              args = ["-c" script];
+            };
+            dep = run "dep-''${name}" "echo dep > $out";
+          in
+            run name "sleep 20; cat ''${dep} > $out"
+        '';
+      })
     ];
     testScript = ''
+      from datetime import timedelta
+
       machine.succeed("alejandra --version")
       machine.succeed("nh --version")
       # nix-locate must find the prebuilt database without a local index run.
@@ -127,6 +164,38 @@
       # trusted-users must include @wheel, or remote deploys from a sibling
       # machine fail on unsigned store paths (see the setting's comment).
       machine.succeed("nix config show | grep -E '^trusted-users =.*@wheel'")
+
+      def add(name):
+          machine.succeed(f"head -c 50M /dev/urandom > /tmp/{name}")
+          return machine.succeed(f"nix-store --add /tmp/{name}").strip()
+
+      # Through the daemon, like every account on a real machine.
+      def build(name):
+          machine.succeed(
+              f"systemd-run --unit={name} -E NIX_REMOTE=daemon -E PATH=/run/current-system/sw/bin "
+              f"nix-build /etc/low-space.nix --argstr name {name} -o /root/{name}"
+          )
+          machine.wait_until_succeeds(f"ls -d /nix/store/*-dep-{name}")
+
+      garbage = add("garbage")
+      rooted = add("rooted")
+      machine.succeed(f"nix-store --realise {rooted} --add-root /root/rooted")
+      system = machine.succeed("nix-store -qR /run/current-system")
+
+      with subtest("With enough free space a build deletes nothing"):
+          build("enough-space")
+          machine.wait_until_succeeds("grep dep /root/enough-space")
+          machine.succeed(f"test -e {garbage}")
+
+      with subtest("When space runs out during a build, only garbage goes"):
+          build("low-space")
+          machine.succeed("fallocate -l 4G /var/filler")
+          machine.wait_until_fails(f"test -e {garbage}", timeout=timedelta(seconds=60))
+          machine.succeed("ls -d /nix/store/*-dep-low-space")
+          machine.wait_until_succeeds("grep dep /root/low-space")
+          machine.succeed(f"cmp /tmp/rooted {rooted}", "grep dep /root/enough-space")
+          assert machine.succeed("nix-store -qR /run/current-system") == system
+          machine.succeed("nix-store -qR /run/current-system | xargs ls -d > /dev/null")
     '';
   };
 }

@@ -62,6 +62,10 @@ in {
           # `nixos-install --flake github:...` fetches the flake with git.
           environment.systemPackages = [pkgs.git];
 
+          # The live store is a RAM disk, usually under the `nix`
+          # feature's limit: every download would start a garbage collection.
+          nix.settings.min-free = 0;
+
           # Pull side of the personal cache, so an install substitutes the
           # target host's closure instead of rebuilding it. The `cachix`
           # feature carries these same two settings but is unusable on this
