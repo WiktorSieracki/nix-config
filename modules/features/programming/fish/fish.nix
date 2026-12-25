@@ -1,4 +1,4 @@
-let
+{inputs, ...}: let
   # Built from arguments so the feature test can run it against stub data: a VM
   # has neither the nix-index database nor a nixpkgs to search.
   mkCommandNotFound = {
@@ -41,7 +41,12 @@ in {
         commandNotFound = mkCommandNotFound {
           inherit pkgs;
           nix = config.nix.package;
-          nixIndex = config.programs.nix-index.package;
+          # Only /bin is ever looked up here, and the small database holds just
+          # that: 20 ms instead of over a second. `nix-locate` keeps the full one.
+          nixIndex =
+            if config.programs.nix-index-database.enable or false
+            then (import inputs.nix-index-database {inherit pkgs;}).nix-index-with-small-db
+            else config.programs.nix-index.package;
         };
       in ''
         function fish_command_not_found
@@ -122,7 +127,16 @@ in {
   # host-users mechanism check, not here. `provides` covers the rest.
   flake.featureTests.fish = {
     extraNixosModules = [
-      ({pkgs, ...}: let
+      ({
+        pkgs,
+        extendModules,
+        ...
+      }: let
+        # The same machine plus what the `nix` feature brings. Only its fish
+        # init is evaluated and built, not a second system.
+        withDatabase = extendModules {
+          modules = [inputs.nix-index-database.nixosModules.nix-index];
+        };
         stubLocate = pkgs.writeShellScriptBin "nix-locate" ''
           case "$*" in
             */bin/exactcmd*) printf '%s\n' tests.exactcmd.out neo-exactcmd.out exactcmd.out ;;
@@ -145,6 +159,8 @@ in {
       in {
         # The real wiring (fish -> handler) gets the stub nix-locate...
         programs.nix-index.package = stubLocate;
+        environment.etc."fish-init-with-database".text =
+          withDatabase.config.programs.fish.interactiveShellInit;
         # ...and the search branch, which needs a stub nix, runs directly.
         environment.systemPackages = [
           (pkgs.writeShellScriptBin "fakecloud" "")
@@ -167,6 +183,15 @@ in {
       assert "nix shell nixpkgs#exactcmd -c exactcmd" in out, out
       assert out.index("nixpkgs#exactcmd") < out.index("nixpkgs#neo-exactcmd"), out
       assert "tests.exactcmd" not in out and "nix-env" not in out, out
+
+      # With the nix-index-database module the handler gets the small database
+      # (the full one costs a second per typo), and finds a real package in it.
+      handler = machine.succeed(
+          "grep -o '/nix/store/[^ ]*/bin/fish-command-not-found' /etc/fish-init-with-database"
+      ).strip()
+      machine.succeed(f"grep -q -- '-nix-index-with-small-db-' {handler}")
+      out = in_tty(f"{handler} cowsay")
+      assert "nix shell nixpkgs#cowsay -c cowsay" in out, out
 
       # Description search: the installed command leads, duplicates are dropped.
       out = in_tty("fish-command-not-found hetzner")

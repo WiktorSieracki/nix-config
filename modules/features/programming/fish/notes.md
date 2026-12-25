@@ -50,3 +50,10 @@ background warm-up, which is skipped under 6 GiB of available memory (the VPS
 case): there the hint tells you to run `nix search` by hand.
 
 **Limit:** `nix search` matches substrings, so a typo like `ripgrp` finds nothing.
+
+## 2026-12-25 — The handler reads the small nix-index database
+
+**Why:** `nix-locate` decompresses the whole database on every call, so with the
+full one (113 MB) each mistyped command cost over a second. The handler only
+looks up `/bin/<name>`, which is all the small one (1.8 MB, the one `comma`
+uses) contains. `nix-locate` typed by hand still searches the full database.
