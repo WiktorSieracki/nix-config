@@ -1,5 +1,13 @@
 # feature notes — docker
 
+## 2026-12-25 — no `hardware.graphics.enable32Bit`
+
+It came with `virtualisation.docker.enableNvidia = true`, which asserts it, and outlived that option. Only rootful `enableNvidia` asserts it; rootless Docker and `hardware.nvidia-container-toolkit` (CDI) do not, and the desktop's generated CDI spec listed no 32-bit path. It cost over 1 GiB on the desktop (32-bit NVIDIA userspace, Mesa, LLVM) with no enabled program running 32-bit GL or Vulkan.
+
+Trade-off: a 32-bit GL/Vulkan program started outside the config (`nix run nixpkgs#steam`, a 32-bit Wine) now has no GPU driver. `wineWow64Packages` is not affected: it runs 32-bit Windows programs on the 64-bit libraries. A feature that adds Steam gets the option from `programs.steam`; another 32-bit program sets it in its own feature.
+
+`/run/opengl-driver-32` goes away at the next switch (tmpfiles `r`), the space only after the old generations are collected.
+
 ## 2026-12-25 — bridge MTU 1500 under a 65520 slirp4netns
 
 Symptom: container -> host (by LAN IP) stuck near 1 Gbit/s.
@@ -25,4 +33,4 @@ Fix: The feature test is limited to `docker --version` (the CLI is available sys
 
 Symptom: `hardware.graphics.enable32Bit = true` causes 32-bit Mesa libraries to build in nixosTest (unnecessary, slow).
 Cause: The option exists for NVIDIA/gaming support, it's not required by the docker CLI.
-Fix: The feature test overrides that option with `lib.mkForce false` via `extraNixosModules`.
+Fix: The feature test overrides that option with `lib.mkForce false` via `extraNixosModules`. (Superseded 2026-12-25: the option is gone, see above.)

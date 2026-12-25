@@ -12,8 +12,8 @@
         default-network-opts.bridge."com.docker.network.driver.mtu" = "65520";
       };
     };
-    # moved this setting to nvidia.nix
-    # virtualisation.docker.enableNvidia = true;
+    # GPU access in containers is CDI (nvidia.nix), not `enableNvidia`, whose
+    # assertion was the only reason for 32-bit drivers here (notes.md).
 
     # The daemon is a user unit wanted by default.target in *every* user's
     # systemd instance, and nixpkgs only excludes root. System accounts get
@@ -22,8 +22,6 @@
     # and retried until the start limit (measured: 12 failed starts as `sddm`
     # in two weeks). `@system` covers root as well.
     systemd.user.services.docker.unitConfig.ConditionUser = lib.mkForce "!@system";
-
-    hardware.graphics.enable32Bit = true;
   };
 
   # Rootless Docker daemon (user-level systemd service). No user dep because
@@ -40,12 +38,18 @@
 
   # feature test: `provides` waits for the tester's daemon; the script then
   # runs a container through it and checks that a system account's instance
-  # leaves the unit alone. We stub out hardware.graphics.enable32Bit to avoid
-  # pulling in 32-bit Mesa — it has no effect on the daemon in headless CI.
+  # leaves the unit alone.
   flake.featureTests.docker = {
     extraNixosModules = [
-      ({lib, ...}: {
-        hardware.graphics.enable32Bit = lib.mkForce false;
+      ({config, ...}: {
+        # Checked at eval time: this VM has no graphics, so the drivers would
+        # not show up in it. They cost over 1 GiB on a real host (notes.md).
+        assertions = [
+          {
+            assertion = !config.hardware.graphics.enable32Bit;
+            message = "docker must not turn on 32-bit graphics drivers";
+          }
+        ];
 
         # Stands in for the greeter: a system account whose systemd instance
         # is up (lingering) without anyone logging in.
