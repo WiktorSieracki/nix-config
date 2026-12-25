@@ -114,6 +114,20 @@
             | socat - "UNIX-CONNECT:$state/qmp.sock"
         }
 
+        # ── deploy without copying ───────────────────────────────────────────
+        # The guest mounts the host's /nix/store, so everything built here is
+        # already readable there; only the guest's Nix DB does not know it.
+        # Copying instead fills the guest's 1.5 GB tmpfs with duplicates
+        # (notes.md, 2026-12-25).
+        register_closure() {
+          local list
+          local -a paths
+          list="$(nix-store -qR "$1")" || return
+          mapfile -t paths <<<"$list"
+          { printf '%s\n' "''${paths[@]}" "" && nix-store --dump-db "''${paths[@]}"; } \
+            | guest_root bash -c "$(<${./register-closure.sh})"
+        }
+
         cmd="''${1:-}"
         [ -n "$cmd" ] || die "usage: sandbox {up|status|logs|red|check|deploy|shot|exec|cua|key|screendump|down}"
         shift || true
@@ -251,11 +265,20 @@
           # nothing to do with the feature.
           deploy)
             feature="''${1:-$(feature_of)}"
-            echo "sandbox: building and switching to sandbox-$feature…"
+            feature_of >/dev/null
+            echo "sandbox: building sandbox-$feature…"
+            # The out-link is a GC root: the guest runs these paths straight
+            # from the host's store. `down` removes it with the state dir.
+            top="$(nix build --print-out-paths --out-link "$state/deployed-$feature" \
+              "$flake#nixosConfigurations.sandbox-$feature.config.system.build.toplevel")"
+
+            echo "sandbox: switching the guest to $top…"
+            # nixos-rebuild copies whatever the guest does not know yet: nothing
+            # after a registration, the whole closure after a failed one.
+            register_closure "$top" \
+              || echo "sandbox: could not register the closure, copying it instead" >&2
             NIX_SSHOPTS="''${ssh_opts[*]}" \
-              nixos-rebuild switch \
-                --flake "$flake#sandbox-$feature" \
-                --target-host root@127.0.0.1
+              nixos-rebuild switch --store-path "$top" --target-host root@127.0.0.1
 
             echo "sandbox: restarting the graphical session so it matches the new generation…"
             # Restarting the display manager alone can leave the old niri running
