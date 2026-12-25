@@ -203,9 +203,21 @@ Good to know:
 - The first dictation after a Handy or driver update takes 2–5 s: the driver
   compiles shaders and caches them in `~/.cache/nvidia`. Transcribing 16 s of
   silence once warms most of it, but not every audio length, so it is not done.
-- The model needs 750–930 MiB of VRAM. With 500 MiB free it does **not** fall
-  back to the CPU: loading fails with "out of memory" (the ONNX model did not
-  care). If a game or ollama fills the card, set the accelerator to CPU in
-  Handy's settings; without any GPU it was still 5–8 times faster than ONNX.
+- The model needs about 0.8 GiB of free VRAM for 16 s of audio and 1 GiB for
+  60 s. With less, Handy 0.10.3 reports "out of memory" and does **not** try the
+  CPU; the recording stays in its history and can be retried there. The `handy`
+  wrapper therefore sets `GGML_VK_ALLOW_SYSMEM_FALLBACK=1`: ggml puts what does
+  not fit into RAM. Same text on 36 of 36 clips with 500 MiB free, no change
+  with enough VRAM. Medians in ms (n=9):
+
+  | free VRAM | 8 s | 16 s | 60 s |
+  | --------- | --- | ---- | ---- |
+  | plenty    | 37  | 55   | 234  |
+  | 850 MiB   | 37  | 54   | 4060 |
+  | 750 MiB   | 296 | 818  | 4059 |
+  | 500 MiB   | 94  | 113  | 341  |
+  | 300 MiB   | 94  | 113  | 340  |
+
+  750 MiB is the slow case: the model just fits, the working memory does not.
 - The old `models/parakeet-tdt-0.6b-v3-int8` stays on disk. Handy's Models page
   offers to delete it.

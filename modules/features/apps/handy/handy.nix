@@ -6,6 +6,20 @@ let
   modelFile = "parakeet-tdt-0.6b-v3-Q8_0.gguf";
   modelPath = "com.pais.handy/models/${modelFile}";
 
+  # Without this switch of ggml's Vulkan backend, a card filled by a game or
+  # ollama fails every dictation with "out of memory"; with it, what does not
+  # fit goes to RAM. A wrapper, so nixpkgs' build of Handy is still used.
+  mkHandy = pkgs:
+    pkgs.symlinkJoin {
+      inherit (pkgs.handy) name meta;
+      paths = [pkgs.handy];
+      nativeBuildInputs = [pkgs.makeWrapper];
+      postBuild = ''
+        rm $out/bin/handy
+        makeWrapper ${pkgs.handy}/bin/handy $out/bin/handy --set-default GGML_VK_ALLOW_SYSMEM_FALLBACK 1
+      '';
+    };
+
   # The settings file is Handy's, not ours: change one value, once, and only
   # when it names the model this Handy can no longer load. Anything else the
   # user picked stays.
@@ -47,7 +61,7 @@ let
       name = "handy-toggle";
       runtimeInputs = [pkgs.gawk pkgs.coreutils pkgs.libnotify pkgs.systemd];
       text = ''
-        handy=${pkgs.handy}/bin/handy
+        handy=${mkHandy pkgs}/bin/handy
 
         # True once handy.service's main process has installed its SIGUSR2
         # handler, which handy does right after initializing the coordinator
@@ -113,7 +127,7 @@ in {
 
   flake.modules.homeManager.handy = {pkgs, ...}: {
     home.packages = [
-      pkgs.handy
+      (mkHandy pkgs)
       (mkHandyToggle pkgs)
       pkgs.wtype
     ];
@@ -168,6 +182,11 @@ in {
 
       def store(model):
           return json.dumps({"settings": {"selected_model": model, "volume": 0.5}, "other": [1]})
+
+      with subtest("Handy starts with the switch for a full card, and its ggml still knows it"):
+          handy = machine.succeed("su - tester -c 'readlink -f $(command -v handy)'").strip()
+          for file in [handy, handy.replace("bin/handy", "lib/Handy/libggml-vulkan.so")]:
+              machine.succeed(f"grep -q GGML_VK_ALLOW_SYSMEM_FALLBACK {file}")
 
       with subtest("the model is where Handy looks for it"):
           machine.succeed(f"su - tester -c 'test -s {data}/models/${modelFile}'")
