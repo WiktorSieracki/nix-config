@@ -55,22 +55,34 @@
       '';
     };
 
-    # Re-apply the onboard button remap on boot. The mapping also persists in
-    # the mouse's hardware, but this makes it reproducible (e.g. after a reset
-    # or using the mouse on another machine).
+    # HID name of the G502 HERO: bus 3 (USB), vendor 046d, product c08b.
+    hidId = "0003:046D:C08B";
+
+    # Re-apply the onboard button remap when the mouse appears. The mapping also
+    # persists in the mouse's hardware, but this makes it reproducible (e.g.
+    # after a reset or using the mouse on another machine).
     applyButtons = pkgs.writeShellApplication {
       name = "g502-apply-buttons";
       runtimeInputs = [pkgs.libratbag pkgs.gnugrep pkgs.gawk pkgs.coreutils];
       text = ''
         ratbagctl=''${RATBAGCTL:-ratbagctl} # overridden by the feature test
+        connected() {
+          local devices=(/sys/bus/hid/devices/${hidId}.*)
+          [ -e "''${devices[0]}" ]
+        }
+        # ratbagd may need a moment to list a mouse that was just plugged in.
         dev=""
         for _ in $(seq 1 30); do
+          if ! connected; then
+            echo "G502 not connected; skipping button remap"
+            exit 0
+          fi
           dev=$("$ratbagctl" list 2>/dev/null | grep -iF 'G502 HERO' | head -n1 | cut -d: -f1 || true)
           [ -n "$dev" ] && break
-          sleep 2
+          sleep 1
         done
         if [ -z "$dev" ]; then
-          echo "G502 not found; skipping button remap"
+          echo "G502 connected, but ratbagd does not list it; skipping button remap"
           exit 0
         fi
         # Every committing ratbagctl call makes libratbag rewrite all onboard
@@ -124,10 +136,20 @@
       applyButtons
     ];
 
+    # The mouse starts the unit, at boot and on every plug-in; nothing in the
+    # boot waits for it.
+    services.udev.extraRules = ''
+      SUBSYSTEM=="hidraw", KERNELS=="${hidId}.*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="g502-apply-buttons.service"
+    '';
+
     systemd.services.g502-apply-buttons = {
       description = "Apply G502 onboard button remap (mute/deafen keys)";
-      wantedBy = ["multi-user.target"];
-      after = ["systemd-udev-settle.service"];
+      # Active for as long as the mouse is plugged in: a `switch` that changes
+      # the script then re-applies it, and unplugging stops the unit, so the
+      # next plug-in runs it again.
+      unitConfig.StopWhenUnneeded = true;
+      # A loose cable must not lock the unit out.
+      startLimitIntervalSec = 0;
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
@@ -144,8 +166,8 @@
     "XF86Launch5".spawn-sh = "deafen-toggle"; # button 6 (KEY_F14) -> deafen
   };
 
-  # No physical G502 in a VM (button remap is runtimeUntestable), but the helper
-  # scripts and ratbagd are real and on PATH — that's what we assert.
+  # No physical G502 in a VM, so what a write does to the mouse is untestable. The
+  # test plugs in a virtual one (fake-g502.py) with a fake ratbagctl instead.
   flake.featureMeta.mouse = {
     requires = [];
     kind = "service";
@@ -155,26 +177,30 @@
 
   flake.featureTests.mouse = {
     extraNixosModules = [
-      ({
-        lib,
-        pkgs,
-        ...
-      }: {
-        # This oneshot polls 30×2s for the physical mouse before giving up; skip
-        # it so multi-user.target isn't blocked ~60s in the VM.
-        systemd.services.g502-apply-buttons.enable = lib.mkForce false;
-
+      ({pkgs, ...}: let
+        fakeRatbagctl = pkgs.writeShellScriptBin "fake-ratbagctl" ''
+          case "$*" in
+            list) [ -e /tmp/not-listed ] || echo "fake-mouse:       Logitech G502 HERO Gaming Mouse" ;;
+            *" info") cat "$FAKE_INFO" ;;
+            *) echo "$*" >> /tmp/ratbag.log ;;
+          esac
+        '';
+      in {
         # `ratbagctl info` of a correctly configured G502 HERO (libratbag 0.18).
         environment.etc."g502-info".source = ./g502-info.txt;
         environment.systemPackages = [
-          (pkgs.writeShellScriptBin "fake-ratbagctl" ''
-            case "$*" in
-              list) echo "fake-mouse:       Logitech G502 HERO Gaming Mouse" ;;
-              *" info") cat "$FAKE_INFO" ;;
-              *) echo "$*" >> /tmp/ratbag.log ;;
-            esac
-          '')
+          fakeRatbagctl
+          (pkgs.writeShellScriptBin "fake-g502" "exec ${pkgs.python3}/bin/python3 ${./fake-g502.py}")
         ];
+        boot.kernelModules = ["uhid"];
+        # The mouse the unit sees always differs from what we want, so every run
+        # of the unit leaves its writes in /tmp/ratbag.log.
+        systemd.services.g502-apply-buttons.environment = {
+          RATBAGCTL = "${fakeRatbagctl}/bin/fake-ratbagctl";
+          FAKE_INFO = "/dev/null";
+        };
+        # A later generation in which the unit changed.
+        specialisation.changed.configuration.systemd.services.g502-apply-buttons.environment.CHANGED = "1";
       })
     ];
     testScript = ''
@@ -182,13 +208,52 @@
       # it can't be waited on — but the unit must be installed.
       machine.succeed("systemctl cat ratbagd.service")
 
+      UNIT = "g502-apply-buttons.service"
+
+      def plug():
+          machine.succeed("systemd-run --collect --unit=fake-g502 fake-g502")
+
+      def unplug():
+          machine.succeed("systemctl stop fake-g502")
+          machine.wait_until_succeeds(f"systemctl show -p ActiveState {UNIT} | grep -x ActiveState=inactive")
+
+      def expect_applied(why):
+          machine.wait_for_unit(UNIT)
+          calls = machine.succeed("cat /tmp/ratbag.log; rm /tmp/ratbag.log").splitlines()
+          assert len(calls) == 7, f"{why}: expected one run of the unit, got {calls}"
+
+      # Without the mouse the boot must neither run the unit nor wait for it.
+      machine.fail(f"systemctl list-dependencies --plain multi-user.target | grep {UNIT}")
+      machine.succeed(f"systemctl show -p ExecMainStartTimestampMonotonic {UNIT} | grep -x '.*=0'")
+      machine.succeed("timeout 5 g502-apply-buttons | grep 'not connected'")
+
+      # Every plug-in runs it once, and it stays active while the mouse is there.
+      for _ in range(2):
+          plug()
+          expect_applied("plug-in")
+          machine.succeed("systemctl daemon-reload")
+          machine.succeed("udevadm trigger --settle")
+          machine.succeed("test ! -e /tmp/ratbag.log")
+          unplug()
+
+      # ratbagd that lists the mouse late, and a mouse that leaves meanwhile.
+      machine.succeed("touch /tmp/not-listed")
+      plug()
+      machine.wait_until_succeeds(f"systemctl show -p ActiveState {UNIT} | grep -x ActiveState=activating")
+      unplug()
+      machine.succeed(f"systemctl show -p Result {UNIT} | grep -x Result=success")
+      plug()
+      machine.wait_until_succeeds(f"systemctl show -p ActiveState {UNIT} | grep -x ActiveState=activating")
+      machine.succeed("rm /tmp/not-listed")
+      expect_applied("late ratbagd")
+
       # g502-apply-buttons against a fake ratbagctl: every call that commits
       # rewrites the mouse's flash (~1.5 s each), so a configured mouse must get
       # none and a drifted one exactly one, at the end of the batch.
       def commits(info):
           machine.succeed("rm -f /tmp/ratbag.log; touch /tmp/ratbag.log")
           machine.succeed(f"FAKE_INFO={info} RATBAGCTL=fake-ratbagctl g502-apply-buttons")
-          calls = machine.succeed("cat /tmp/ratbag.log").splitlines()
+          calls = machine.succeed("cat /tmp/ratbag.log; rm /tmp/ratbag.log").splitlines()
           return calls, [c for c in calls if not c.startswith("--nocommit")]
 
       calls, _ = commits("/etc/g502-info")
@@ -205,6 +270,11 @@
           calls, committing = commits("/tmp/drifted")
           assert len(calls) == 7, f"{drift}: {calls}"
           assert committing == [calls[-1]], f"{drift}: expected one final commit, got {committing}"
+
+      # A switch that changes the unit re-applies it to a plugged-in mouse.
+      machine.succeed("/run/current-system/specialisation/changed/bin/switch-to-configuration test")
+      expect_applied("switch")
+      unplug()
     '';
   };
 }
