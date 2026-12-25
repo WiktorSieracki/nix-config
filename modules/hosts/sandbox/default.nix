@@ -176,6 +176,10 @@ in {
     # a browser feature dies on an unfree license instead of booting.
     nixpkgs.config.allowUnfree = true;
 
+    # `deploy` puts paths in the store before anything roots them, and this
+    # small disk is soon under the `nix` feature's limit.
+    nix.settings.min-free = 0;
+
     # Same reason as the `vm` host: ghostty (and anything else on OpenGL) gets
     # no working GL context through nested virgl and renders nothing.
     environment.sessionVariables.LIBGL_ALWAYS_SOFTWARE = "1";
