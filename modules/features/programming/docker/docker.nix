@@ -3,6 +3,14 @@
     virtualisation.docker.rootless = {
       enable = true;
       setSocketVariable = true;
+      # slirp4netns already runs at MTU 65520; bridges default to 1500, which
+      # caps container -> host traffic around 1 Gbit/s (notes.md). `mtu` covers
+      # the default bridge, `default-network-opts` user-defined and compose
+      # networks.
+      daemon.settings = {
+        mtu = 65520;
+        default-network-opts.bridge."com.docker.network.driver.mtu" = "65520";
+      };
     };
     # moved this setting to nvidia.nix
     # virtualisation.docker.enableNvidia = true;
@@ -66,6 +74,14 @@
           " scratchimg /bin/sh -c 'echo container-uid=$(id -u)'"
       )
       assert "container-uid=0" in out, out
+      # Bridges match slirp4netns's MTU, on the default and a user network.
+      machine.succeed(f"{docker} network create usernet")
+      for network in ["bridge", "usernet"]:
+          mtu = machine.succeed(
+              f"{docker} run --rm --network {network} -v /nix/store:/nix/store:ro"
+              " -v /run/current-system/sw/bin:/bin:ro scratchimg /bin/cat /sys/class/net/eth0/mtu"
+          ).strip()
+          assert mtu == "65520", f"{network}: {mtu}"
       # Rootless: the daemon belongs to the tester, not to root.
       machine.succeed(f"{docker} info --format '{{{{.SecurityOptions}}}}' | grep -q rootless")
 
