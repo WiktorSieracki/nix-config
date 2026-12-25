@@ -46,3 +46,38 @@
 - On a niri logout the client does not exit: it stays alive without a window
   (seen 2026-11-20, killed by hand). Kill leftover `pxgme-linux` after a
   relogin if the game misbehaves.
+
+## 2026-12-25 — the game held shutdowns for 90 s
+
+- Desktop journal, 30 Oct – 21 Nov: 10 of 84 shutdowns took 90.8–91.6 s
+  instead of about 2.7 s. `pxgme-linux` ignored SIGTERM until systemd's default
+  stop timeout and SIGKILL (8 times in `niri.service`'s cgroup, twice in an
+  `app-niri-pokexgames-*.scope`).
+- **The bug is dormant, not fixed upstream.** Since about 25 Nov the
+  self-updated client segfaults about 5 s after the stop, so shutdowns take
+  5–6.7 s. Any client update can bring the hang back.
+- The hang reproduces with the client from the pinned zip when its display is
+  gone before the stop. With the display alive it saves its settings and exits
+  in about 0.2 s.
+- The launcher therefore starts everything in `app-pokexgames-<pid>.scope` with
+  `TimeoutStopSec=5s`: far above a healthy exit (0.2 s with a fresh profile),
+  and about where the current client segfaults anyway. `PartOf=` and `After=`
+  `graphical-session.target` stop the game at logout and shutdown. At shutdown
+  this happens while the compositor is still there. At logout niri has already
+  exited, so the pinned client hangs and is killed after 5 s; without `PartOf=`
+  it stayed running with no window.
+- Checked in a VM with the real niri 26.04 (nested, winit): 25 of 25
+  `niri msg action spawn` launches of a stand-in ended in their own scope, and
+  the wrapper found niri still moving it in each traced launch. The pinned
+  client opened a window from its own scope.
+- niri puts what it spawns into `app-niri-*.scope` while the program already
+  runs, and keeps a fork of itself as the parent until that is done. The
+  wrapper waits for that parent to go before it takes its own scope, or niri
+  can pull it back.
+- A stop that arrives while the client is still loading is only handled once it
+  has loaded; if that takes over 5 s, it is killed.
+- Measured before → after, three runs each: pinned client with its display
+  gone 90.2 s → 5.2 s, the same client with its display 0.2 s → 0.2 s, a whole
+  VM shutdown with a SIGTERM-ignoring stand-in 91 s → 6 s.
+- Without a user manager the game starts directly, without the limit.
+- A core dump of this client is about 1 GB. Set `ulimit -c 0` when testing it.
