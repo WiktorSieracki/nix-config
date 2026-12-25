@@ -164,3 +164,48 @@ fine (`alsa_capture..handy-wrapped`, state running).
 **Fix:** `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0`. A 3 s `pw-record` of room
 noise then peaked at −36 dBFS (a dead mic measures around −59 dBFS). Check
 `wpctl get-volume @DEFAULT_AUDIO_SOURCE@` first whenever handy hears nothing.
+
+## 2026-12-25 — Parakeet moved from the CPU to the GPU (Handy 0.10 dropped ONNX)
+
+**Symptom:** since Handy 0.10.3 a start with `selected_model =
+parakeet-tdt-0.6b-v3` opens "Your models need an update" instead of staying
+hidden, and nothing can be dictated until the download there is done
+(headless: `Model not found: parakeet-tdt-0.6b-v3`).
+**Cause:** 0.10 removed the ONNX engine. `RETIRED_ONNX_MODELS` in
+`src-tauri/src/managers/model.rs` names a GGUF replacement for each old model;
+for ours it is the same Parakeet, which runs on Vulkan.
+**Fix:** the GGUF (Q8_0, CC-BY-4.0, NVIDIA's model converted by
+`handy-computer`) is a `fetchurl` linked into Handy's `models/` directory, where
+Handy treats a catalog file as downloaded. `handy-toggle` runs
+`handy-model-migration` before a cold start: it renames the selection only when
+it is exactly the old id, and leaves `settings_store.json.before-gguf`. Handy
+0.9.6 knows the new id too, so a rollback keeps working.
+
+Url and hash are copied from Handy's `src-tauri/src/catalog/catalog.json`. If a
+later Handy changes the file name there, change both here, or Handy will not
+recognise the file.
+
+Measured on desktopNixos (RTX 4060 Ti, `--transcribe-file`, 7–9 warm runs,
+median ms, other jobs running on the machine):
+
+| audio | ONNX on CPU, 0.9.6 | GGUF on GPU, 0.10.3 | GGUF, no GPU | Whisper small on GPU |
+| ----- | ------------------ | ------------------- | ------------ | -------------------- |
+| 2 s   | 485                | 22                  | 90           | 64                   |
+| 8 s   | 2167               | 43                  | 313          | 121                  |
+| 16 s  | 3691               | 67                  | 624          | 235                  |
+| 60 s  | 16734              | 267                 | 2149         | 930                  |
+
+Word error rate on 54 LibriVox clips (28 Polish, 26 English): ONNX 6.5 % / 3.0 %,
+GGUF 4.8 % / 2.8 %, Whisper small 10.8 % / 3.7 %.
+
+Good to know:
+
+- The first dictation after a Handy or driver update takes 2–5 s: the driver
+  compiles shaders and caches them in `~/.cache/nvidia`. Transcribing 16 s of
+  silence once warms most of it, but not every audio length, so it is not done.
+- The model needs 750–930 MiB of VRAM. With 500 MiB free it does **not** fall
+  back to the CPU: loading fails with "out of memory" (the ONNX model did not
+  care). If a game or ollama fills the card, set the accelerator to CPU in
+  Handy's settings; without any GPU it was still 5–8 times faster than ONNX.
+- The old `models/parakeet-tdt-0.6b-v3-int8` stays on disk. Handy's Models page
+  offers to delete it.
