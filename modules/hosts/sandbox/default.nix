@@ -295,5 +295,51 @@ in {
     in
       builtins.seq base (builtins.deepSeq validated
         (pkgs.runCommand "sandbox-eval-ok" {} "echo 'sandbox specs validate' > $out"));
+
+    # `sandbox deploy` registers a closure instead of copying it. This runs the
+    # guest's half against a real Nix DB, without a VM: it registers a whole
+    # closure, and it refuses (DB untouched) when a path is not visible or a
+    # partial copy hides it — the cases where the runner has to copy.
+    checks.sandbox-register = let
+      closure = pkgs.closureInfo {rootPaths = [pkgs.hello dangling];};
+      dangling = pkgs.runCommand "dangling" {} "ln -s /nonexistent $out";
+    in
+      pkgs.runCommand "sandbox-register-ok" {nativeBuildInputs = [pkgs.nix];} ''
+        export SANDBOX_STORE_UPPER=$PWD/upper SANDBOX_DROP_CACHES=$PWD/drop_caches
+        mkdir "$SANDBOX_STORE_UPPER"
+        register() {
+          { cat "$@"; echo; cat ${closure}/registration; } | bash ${./register-closure.sh}
+        }
+        fresh_db() {
+          export NIX_STATE_DIR=$PWD/$1 NIX_LOG_DIR=$PWD/$1/log
+          mkdir -p "$NIX_STATE_DIR"
+        }
+        refuses() {
+          if register "$@"; then echo "registered: $*"; exit 1; fi
+          if valid; then echo "a refusal changed the DB"; exit 1; fi
+        }
+        valid() { nix-store --check-validity ${pkgs.hello} 2>/dev/null; }
+
+        fresh_db missing
+        echo ${builtins.storeDir}/00000000000000000000000000000000-gone > gone
+        refuses ${closure}/store-paths gone
+        grep -qx 2 drop_caches
+        rm drop_caches
+
+        fresh_db partial
+        mkdir "$SANDBOX_STORE_UPPER/${baseNameOf pkgs.hello}"
+        refuses ${closure}/store-paths
+        rmdir "$SANDBOX_STORE_UPPER/${baseNameOf pkgs.hello}"
+
+        fresh_db good
+        register ${closure}/store-paths
+        valid
+        [ ! -e drop_caches ]
+
+        # A path that a real copy put in the writable layer is no obstacle.
+        mkdir "$SANDBOX_STORE_UPPER/${baseNameOf pkgs.hello}"
+        register ${closure}/store-paths
+        touch $out
+      '';
   };
 }
