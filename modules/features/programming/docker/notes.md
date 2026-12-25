@@ -1,5 +1,16 @@
 # feature notes — docker
 
+## 2026-12-25 — build cache kept below 36 GiB was never collected
+
+Symptom: `docker buildx inspect` showed GC limits derived from the disk size (383 GB: reserved 36.32 GiB, max used 285 GiB, min free 71.71 GiB). The reserved amount is a floor, so each account's daemon could keep ~36 GiB of build cache on a nearly full disk.
+Fix: `builder.gc.defaultReservedSpace` and `defaultMaxUsedSpace` = `10GB` (dockerd reads it as GiB). GC touches build cache only and runs at daemon start and after builds (at most once a minute).
+Gotchas:
+- The cap counts cache that no image shares (`docker buildx du`, "Private"), so "Total" can stay above it.
+- Setting these drops the default `minFreeSpace`: the cap no longer depends on free disk space.
+- Local build contexts, `RUN --mount=type=cache` and git checkouts unused for 48 h are trimmed to 13.8% of the reserved value (1.38 GiB, was 5 GiB).
+- Builders made with `docker buildx create` run their own BuildKit and ignore daemon.json.
+- Container logs (`json-file`, no `max-size`) were left alone: no containers or log data on the desktop when checked.
+
 ## 2026-12-25 — bridge MTU 1500 under a 65520 slirp4netns
 
 Symptom: container -> host (by LAN IP) stuck near 1 Gbit/s.
