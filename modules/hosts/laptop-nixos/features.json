@@ -4,6 +4,7 @@
     "@base-desktop",
     "@workstation",
     "eduroam",
+    "fingerprint",
     "claude-agent-acp",
     "codex"
   ],

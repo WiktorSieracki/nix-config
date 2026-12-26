@@ -302,8 +302,10 @@
           lockScreenTint = 0;
           lockScreenCountdownDuration = 10000;
           animationDisabled = false;
-          autoStartAuth = false;
-          allowPasswordWithFprintd = false;
+          # Both for the `fingerprint` feature: listen for a finger as soon as the
+          # screen locks, and let go of the reader when a password is typed.
+          autoStartAuth = true;
+          allowPasswordWithFprintd = true;
           allowPanelsOnScreenWithoutBar = true;
           compactLockScreen = false;
           enableBlurBehind = true;
