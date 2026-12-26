@@ -4,7 +4,9 @@ _: let
   # laptop silently lacked `file-search`. To update: bump rev and hash.
   #   file-search — `>file <name>` in the launcher
   #   mini-docker — the `plugin:mini-docker` bar slot in noctalia.nix
-  plugins = ["file-search" "mini-docker"];
+  #   polkit-agent — the window that asks for a password (or finger) when a
+  #     program needs permission; niri has none of its own, Plasma does
+  plugins = ["file-search" "mini-docker" "polkit-agent"];
 
   # Only the plugins in use are copied out: the whole store is 126 MiB, and
   # linking into it directly would keep all of that in the system closure.
@@ -68,6 +70,8 @@ in {
         "~/.config/noctalia/plugins/file-search/LauncherProvider.qml"
         "~/.config/noctalia/plugins/mini-docker/manifest.json"
         "~/.config/noctalia/plugins/mini-docker/BarWidget.qml"
+        "~/.config/noctalia/plugins/polkit-agent/manifest.json"
+        "~/.config/noctalia/plugins/polkit-agent/PolkitWindow.qml"
       ];
     };
   };
@@ -78,7 +82,7 @@ in {
   flake.featureTests.noctalia-plugins = {
     testScript = ''
       base = "/home/tester/.config/noctalia"
-      for name in ["file-search", "mini-docker"]:
+      for name in ["file-search", "mini-docker", "polkit-agent"]:
           machine.succeed(f"jq -e '.states.\"{name}\".enabled == true' {base}/plugins.json")
           machine.succeed(f"su - tester -c 'echo {{}} > {base}/plugins/{name}/settings.json'")
 

@@ -13,6 +13,9 @@
     provides.systemBins = ["bitwarden" "bw"];
   };
 
-  # feature test: fully covered by `provides` — no extra script needed.
-  flake.featureTests.bitwarden = {};
+  # feature test: "Unlock with system authentication" is offered only when polkit
+  # knows Bitwarden's action, and it must ask for the user's own authentication.
+  flake.featureTests.bitwarden.testScript = ''
+    machine.succeed("pkaction --verbose --action-id com.bitwarden.Bitwarden.unlock | grep -E 'implicit active: +auth_self$'")
+  '';
 }
