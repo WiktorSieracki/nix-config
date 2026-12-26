@@ -39,6 +39,7 @@
         (key "Mod+E" "Show/hide files")
         (key "Mod+S" "Show/hide Spotify")
         (key "Mod+T" "Show/hide Todoist")
+        (key "Mod+Shift+T" "Show/hide T3 Code")
         (key "Mod+Q" "Show/hide the calculator")
         (key "Mod+C" "Main agent in nix-config")
         (key "Mod+A" "Claude in Firefox")

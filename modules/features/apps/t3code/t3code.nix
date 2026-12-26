@@ -1,4 +1,8 @@
-{inputs, ...}: let
+{
+  inputs,
+  self,
+  ...
+}: let
   # nixpkgs ships the whole of upstream in one derivation: `bin/t3` (the Node
   # server + CLI) and `bin/t3code-desktop` (the Electron client). Each feature
   # takes one half — `t3CliFor` for the server, `t3codeAppFor` for the client —
@@ -282,6 +286,19 @@
       '';
     };
 in {
+  flake.niriBinds.t3code = {
+    pkgs,
+    lib,
+  }: {
+    "Mod+Shift+T" = _: {
+      props = {
+        repeat = false;
+        "hotkey-overlay-title" = "Show/hide T3 Code";
+      };
+      content."spawn" = ["${lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.scratchpad}" "toggle" "^com[.]t3tools[.]T3Code$" "${lib.getExe (t3codeAppFor pkgs)}"];
+    };
+  };
+
   flake.modules = {
     nixos = {
       # The client. See notes.md.
