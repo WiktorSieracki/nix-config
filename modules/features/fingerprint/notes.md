@@ -37,3 +37,26 @@ Right index finger, one session, each driver enrolled from scratch:
   Enrolling a second finger to get that calibration changed nothing measurable.
 - huntervcx needs OpenCV (+164 MB), a libfprint header installed by hand and
   `FP_DEVICE_RETRY_TOO_FAST` added for fprintd 1.94.5.
+
+## Preparing the reader (done 2026-12-26)
+
+The key can only be written in the bootloader, so the stock firmware is erased
+and written again. It fails at `Invalid device PSK` when Windows took the reader
+back; then, on the charger and with the lid open:
+
+```bash
+tool=$(nix build .#fingerprint-prepare --no-link --print-out-paths)/bin/fingerprint-prepare
+sudo systemctl stop fprintd
+sudo $tool status    # read only; "known key: False" means it has to be prepared
+sudo $tool prepare   # interrupted halfway: run it again, it resumes
+```
+
+## Lock screen (tested in a VM, 2026-12-27)
+
+noctalia needs `autoStartAuth` and `allowPasswordWithFprintd` to listen for a
+finger and still take a password. Both settings are shared with hosts without a
+reader. With a real session and keyboard, on both kinds of host: a wrong password
+stays locked and the right one unlocks, also after three foreign fingers. `wtype`
+under headless sway does not reach the lock screen, not even on the old settings.
+
+Not tried on the laptop yet: the lock screen after suspend.

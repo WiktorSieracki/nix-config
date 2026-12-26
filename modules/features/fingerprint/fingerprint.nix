@@ -39,6 +39,34 @@ in {
     environment.sessionVariables.NOCTALIA_PAM_SERVICE = "noctalia";
   };
 
+  # One-time preparation of the reader, and again if Windows takes it back:
+  # `sudo $(nix build .#fingerprint-prepare --print-out-paths)/bin/fingerprint-prepare status`.
+  # Not installed anywhere: it can erase the sensor's firmware.
+  perSystem = {pkgs, ...}: {
+    packages.fingerprint-prepare = let
+      python = pkgs.python3.withPackages (p: [p.pyusb p.crcmod p.pycryptodome p.crccheck p.python-periphery p.spidev]);
+      dump = pkgs.fetchFromGitHub {
+        owner = "goodix-fp-linux-dev";
+        repo = "goodix-fp-dump";
+        rev = "cc43bb3b3154a0bccc0412ae024013c7e1923139";
+        fetchSubmodules = true;
+        hash = "sha256-AVq2PZe0iv9Mh8+XRr/vbZsbvDIrPKD90Xdu9lXs8p0=";
+      };
+    in
+      pkgs.writeShellApplication {
+        name = "fingerprint-prepare";
+        text = ''
+          export GOODIX_FP_DUMP=${dump} PYTHONDONTWRITEBYTECODE=1
+          exec ${pkgs.systemd}/bin/systemd-inhibit --what=sleep:shutdown:handle-lid-switch --why="fingerprint reader" \
+            ${python}/bin/python ${./prepare.py} "$@"
+        '';
+        # The whole sequence against a simulated sensor, failures included.
+        derivationArgs.postCheck = ''
+          GOODIX_FP_DUMP=${dump} PYTHONDONTWRITEBYTECODE=1 ${python}/bin/python ${./.}/prepare_test.py
+        '';
+      };
+  };
+
   flake.cachePackages.fprintd-goodix-538d = fprintdFor;
 
   flake.featureMeta.fingerprint = {
