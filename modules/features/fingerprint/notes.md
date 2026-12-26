@@ -19,3 +19,21 @@ supports it; the driver comes from the `lbssousa/libfprint` fork.
 - noctalia's lock screen uses the PAM service `login` by default. Enabling the
   fingerprint there would also put it in front of the login that unlocks the
   keyring, hence the separate `noctalia` service.
+
+## Recognition measured on the laptop (2026-12-26)
+
+Right index finger, one session, each driver enrolled from scratch:
+
+| Driver                              | Own finger | Other fingers accepted |
+| ----------------------------------- | ---------- | ---------------------- |
+| lbssousa, one finger enrolled       | 3 / 5      | 0 / 5                  |
+| lbssousa, a second finger enrolled  | 2 / 10     | 0 / 5                  |
+| huntervcx (own matcher, learning)   | 2 / 10     | 0 / 5                  |
+
+- Most rejections score exactly 0, not just under the threshold of 24, so a
+  lower threshold would not help. Likely the touch lands on a part of the finger
+  the enrollment did not cover: the sensor sees 3.4 x 4.2 mm.
+- lbssousa learns the sensor's fixed pattern from the *other* enrolled fingers.
+  Enrolling a second finger to get that calibration changed nothing measurable.
+- huntervcx needs OpenCV (+164 MB), a libfprint header installed by hand and
+  `FP_DEVICE_RETRY_TOO_FAST` added for fprintd 1.94.5.
