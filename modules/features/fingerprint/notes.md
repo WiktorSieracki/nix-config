@@ -79,10 +79,13 @@ any program may send a signal that looks like one. The VM test forges one.
 If the listener is off (the reader failed five times in a row, or the greeter is
 not ours), Enter on an empty field asks through PAM: five touches or 15 seconds.
 
-`fprintd-verify` was no use for this: without `-f any` it compares with the first
-enrolled finger only, and it hangs when a result comes too early. On the real
-reader five minutes of waiting gave no error, and it is ready again about a
-second after a touch.
+The listener asks for "any" finger; otherwise fprintd compares with the first
+enrolled one only. That needs a driver that can identify, which the Goodix one
+can. libfprint's virtual reader cannot and picks one finger at random, so the VM
+test enrolls a single finger; several fingers are not covered by it.
+
+On the real reader five minutes of waiting gave no error, and it is ready again
+about a second after a touch.
 
 A finger carries no password, so the login keyring stays locked and the first
 program that wants a secret asks for it. Once per account:

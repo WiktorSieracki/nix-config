@@ -222,12 +222,13 @@
             ))
 
         machine.wait_for_unit("multi-user.target")
-        for finger in ["left", "right"]:
-            machine.succeed(f"systemd-run --unit=enroll-{finger} --remain-after-exit $(command -v fprintd-enroll) -f {finger}-index-finger tester")
-            for _ in range(5):
-                scan(finger)
-                machine.sleep(1)
-            machine.wait_until_succeeds(f"journalctl -u enroll-{finger} | grep enroll-completed", timeout=30)
+        # One finger only: unlike the Goodix driver, the virtual reader cannot
+        # compare a touch with several and picks one of them at random.
+        machine.succeed("systemd-run --unit=enroll --remain-after-exit $(command -v fprintd-enroll) -f right-index-finger tester")
+        for _ in range(5):
+            scan("right")
+            machine.sleep(1)
+        machine.wait_until_succeeds("journalctl -u enroll | grep enroll-completed", timeout=30)
         greeter()
         machine.screenshot("greeter")
 

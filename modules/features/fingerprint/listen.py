@@ -7,8 +7,7 @@ A recognised finger leaves a pass only root can write or read. The greeter sees
 the public `state` and logs in with an empty password; PAM takes the pass
 (take-pass.sh), once and only within seconds.
 
-Not built on `fprintd-verify`: it drops a result that comes before its start
-call returned, and then waits forever.
+Not built on `fprintd-verify`: that claims the reader anew for every touch.
 """
 
 import os
