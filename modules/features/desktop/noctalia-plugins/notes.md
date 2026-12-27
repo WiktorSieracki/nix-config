@@ -15,3 +15,14 @@ already shipped `fd` for it on both.
   noctalia restarts (or the next login).
 - Search needs the prefix: `>file cv.pdf`. Plain text searches only apps.
   Hidden directories (so also `~/.config`) are skipped by default.
+
+## 2026-12-27 — `polkit-agent`
+
+niri ships no polkit agent, so every program asking for permission was refused
+without a window. The plugin runs inside noctalia; only one agent can be
+registered per session, so do not add polkit-gnome or similar next to it.
+
+Tried in a VM with Bitwarden's action, a virtual fingerprint reader and a real
+keyboard: finger, three foreign fingers then the password, no finger for 30 s then
+the password, wrong password then the right one. The password field appears only
+after the reader gives up (three misses or 30 s) and has the focus right away.

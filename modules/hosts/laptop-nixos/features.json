@@ -3,7 +3,9 @@
     "@base",
     "@base-desktop",
     "@workstation",
+    "bitwarden",
     "eduroam",
+    "fingerprint",
     "claude-agent-acp",
     "codex"
   ],
