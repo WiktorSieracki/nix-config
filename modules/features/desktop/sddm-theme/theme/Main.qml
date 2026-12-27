@@ -24,6 +24,9 @@ Rectangle {
     // What the reader says while it waits for a finger.
     property string readerHint: ""
     property bool readerRetry: false
+    // While the `fingerprint` feature's listener runs, a touch is enough.
+    property bool listening: false
+    property string readerState: ""
 
     width: 1920
     height: 1080
@@ -41,11 +44,53 @@ Rectangle {
     function submit() {
         if (busy)
             return;
+        if (listening && password.text === "") {
+            message = "Touch the fingerprint reader";
+            return;
+        }
+        login(userName);
+    }
+
+    function login(name) {
         busy = true;
         message = "";
         readerHint = "";
         readerRetry = false;
-        sddm.login(userName, password.text, sessionIndex);
+        sddm.login(name, password.text, sessionIndex);
+    }
+
+    // "<time> listening | refused | match <account> | off", see listen.py.
+    function readerChanged(state) {
+        if (state === readerState)
+            return;
+        const first = readerState === "";
+        readerState = state;
+        const [, status, name] = state.trim().split(" ");
+        listening = status !== "off";
+        if (busy)
+            return;
+        if (status === "match") {
+            password.text = "";
+            login(name);
+        } else if (status === "refused" && !first) {
+            message = "Fingerprint not recognised, touch again";
+            shake.restart();
+        }
+    }
+
+    Timer {
+        interval: 250
+        running: root.fingerprint && primaryScreen
+        repeat: true
+        onTriggered: {
+            const request = new XMLHttpRequest();
+            request.onreadystatechange = () => {
+                if (request.readyState === XMLHttpRequest.DONE && request.responseText)
+                    root.readerChanged(request.responseText);
+            };
+            request.open("GET", "file:///run/fingerprint-login/state");
+            request.send();
+        }
     }
 
     Connections {
@@ -275,7 +320,7 @@ Rectangle {
                 Text {
                     anchors.centerIn: parent
                     visible: password.text === "" && !root.busy
-                    text: root.fingerprint ? "Password, or Enter for fingerprint" : "Password"
+                    text: root.listening ? "Password or fingerprint" : root.fingerprint ? "Password, or Enter for fingerprint" : "Password"
                     color: root.dimCream
                     opacity: 0.7
                     font.family: textFace.font.family

@@ -62,10 +62,27 @@ Not tried on the laptop yet: the lock screen after suspend.
 
 ## Logging in with the finger (2026-12-27)
 
-At the login screen (SDDM): Enter on an empty password field, then the finger.
-Five touches or 15 seconds, after that the field is back. A typed password never
-waits for the reader. SDDM starts PAM only once something is submitted, so the
-reader cannot listen on its own there.
+At the login screen (SDDM) a touch is enough, and a password can be typed at any
+time. SDDM itself starts PAM only once something is submitted and then does one
+attempt at a time, so waiting for a finger there would block the password.
+Instead `fingerprint-login.service` (`listen.py`) holds the reader while the
+greeter is up:
+
+1. A recognised finger leaves a pass in `/run/fingerprint-login/pass` (root only).
+2. The `sddm-theme` greeter sees `match` in the public `state` file and logs in
+   with an empty password.
+3. PAM (`take-pass.sh`) takes the pass: once, and only within 10 seconds.
+
+The listener trusts results only from the process that owns fprintd's bus name;
+any program may send a signal that looks like one. The VM test forges one.
+
+If the listener is off (the reader failed five times in a row, or the greeter is
+not ours), Enter on an empty field asks through PAM: five touches or 15 seconds.
+
+`fprintd-verify` was no use for this: without `-f any` it compares with the first
+enrolled finger only, and it hangs when a result comes too early. On the real
+reader five minutes of waiting gave no error, and it is ready again about a
+second after a touch.
 
 A finger carries no password, so the login keyring stays locked and the first
 program that wants a secret asks for it. Once per account:

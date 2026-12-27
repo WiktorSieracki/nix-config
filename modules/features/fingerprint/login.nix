@@ -1,7 +1,7 @@
 {config, ...}: {
-  # Fingerprint at the login screen. Enter on an empty password field asks for
-  # the finger; a typed password works exactly as before and never waits for the
-  # reader.
+  # Fingerprint at the login screen. A touch logs in (listen.py); where that does
+  # not run, Enter on an empty password field asks for the finger. A typed
+  # password works exactly as before and never waits for the reader.
   flake.modules.nixos.fingerprint = {
     config,
     lib,
@@ -13,6 +13,20 @@
     emptyPassword = pkgs.writeShellScript "empty-password" ''
       [ "$(${pkgs.coreutils}/bin/tr -d '\0' | ${pkgs.coreutils}/bin/wc -c)" -eq 0 ]
     '';
+
+    takePass = pkgs.writeShellApplication {
+      name = "fingerprint-take-pass";
+      runtimeInputs = [pkgs.coreutils];
+      text = builtins.readFile ./take-pass.sh;
+    };
+    listen = pkgs.writeShellApplication {
+      name = "fingerprint-listen";
+      runtimeInputs = [pkgs.procps];
+      text = "exec ${pkgs.python3.withPackages (p: [p.jeepney])}/bin/python ${./listen.py}";
+    };
+    # Only our own greeter knows how to act on a touch. Under another one the
+    # listener would just keep the reader busy.
+    listens = config.services.displayManager.sddm.theme == "forest-steps";
 
     # A finger gives no password, so the login keyring would stay locked and ask
     # for one right after login. Its password can be stored encrypted by the TPM
@@ -93,6 +107,12 @@
           };
         }
         {
+          name = "touched";
+          control = "sufficient";
+          modulePath = "${pam}/pam_exec.so";
+          args = ["quiet" (lib.getExe takePass)];
+        }
+        {
           name = "fprintd";
           control = "sufficient";
           modulePath = "${config.services.fprintd.package}/lib/security/pam_fprintd.so";
@@ -107,6 +127,23 @@
           modulePath = "${pam}/pam_deny.so";
         }
       ]);
+
+      # The listener starts with every login screen and stops itself after it.
+      security.pam.services.sddm-greeter.rules.session.fingerprint-login = lib.mkIf listens {
+        order = 20000;
+        control = "optional";
+        modulePath = "${pam}/pam_exec.so";
+        args = ["quiet" "type=open_session" "${config.systemd.package}/bin/systemctl" "restart" "--no-block" "fingerprint-login.service"];
+      };
+      systemd.services.fingerprint-login = lib.mkIf listens {
+        description = "Fingerprint reader at the login screen";
+        serviceConfig.ExecStart = lib.getExe listen;
+      };
+      # The greeter reads the listener's state from a file. The first half is the
+      # sddm module's own value for kwin.
+      services.displayManager.sddm.settings.General.GreeterEnvironment =
+        lib.mkIf listens (lib.mkForce
+          "QT_WAYLAND_SHELL_INTEGRATION=layer-shell,QML_XHR_ALLOW_FILE_READ=1");
 
       environment.systemPackages = [fingerprint-keyring];
       systemd.user.services.fingerprint-keyring = {
@@ -141,7 +178,7 @@
           security.tpm2.enable = true;
           services.gnome.gnome-keyring.enable = true;
           services.xserver.desktopManager.xterm.enable = true;
-          environment.systemPackages = [pkgs.socat];
+          environment.systemPackages = [pkgs.socat pkgs.pamtester];
           systemd.services.fprintd.environment.FP_VIRTUAL_DEVICE = "/var/lib/fprint/virtual.sock";
           users.users.tester = {
             isNormalUser = true;
@@ -185,18 +222,19 @@
             ))
 
         machine.wait_for_unit("multi-user.target")
-        machine.succeed("systemd-run --unit=enroll --remain-after-exit $(command -v fprintd-enroll) -f right-index-finger tester")
-        for _ in range(5):
-            scan("right")
-            machine.sleep(1)
-        machine.wait_until_succeeds("journalctl -u enroll | grep enroll-completed", timeout=30)
+        for finger in ["left", "right"]:
+            machine.succeed(f"systemd-run --unit=enroll-{finger} --remain-after-exit $(command -v fprintd-enroll) -f {finger}-index-finger tester")
+            for _ in range(5):
+                scan(finger)
+                machine.sleep(1)
+            machine.wait_until_succeeds(f"journalctl -u enroll-{finger} | grep enroll-completed", timeout=30)
         greeter()
         machine.screenshot("greeter")
 
         with subtest("a wrong password is refused without waiting for a finger"):
             machine.send_chars("wrong\n")
             machine.sleep(8)
-            machine.fail("journalctl -b -u display-manager | grep -i 'finger'")
+            machine.fail("journalctl -b -u display-manager | grep -i 'swipe'")
             assert sessions() == 0
             machine.screenshot("wrong-password")
 
@@ -205,29 +243,29 @@
             logged_in(1)
             assert not keyring_locked(), "keyring locked after a password login"
 
-        with subtest("foreign fingers are refused, the password still works after them"):
+        with subtest("a touch logs in, also after refused ones, and nothing is pressed"):
             log_out()
-            machine.send_chars("\n")
-            for _ in range(5):
+            machine.wait_until_succeeds("grep -q listening /run/fingerprint-login/state", timeout=20)
+            machine.screenshot("listening")
+            for _ in range(6):
                 scan("stranger")
                 machine.sleep(1)
-                machine.screenshot("refused-finger")
-            machine.sleep(8)
-            assert sessions() == 1, "a foreign finger logged in"
-            machine.screenshot("finger-gave-up")
-            machine.send_chars("forest\n")
-            logged_in(2)
-
-        with subtest("the finger logs in, also after a refused touch"):
-            log_out()
-            machine.send_chars("\n")
+                machine.screenshot("refused-touch")
+            for name in ["tester", "sddm"]:
+                machine.succeed(
+                    f"runuser -u {name} -- busctl emit /net/reactivated/Fprint/Device/0 "
+                    "net.reactivated.Fprint.Device VerifyStatus sb verify-match true"
+                )
             machine.sleep(3)
-            machine.screenshot("waiting-for-finger")
-            scan("stranger")
-            machine.sleep(1)
+            assert sessions() == 1, "a foreign finger or a forged result logged in"
+            machine.succeed("grep -q listening /run/fingerprint-login/state")
             scan("right")
-            logged_in(3)
+            logged_in(2)
             assert keyring_locked(), "nothing should have opened the keyring yet"
+
+        with subtest("the reader is free for the session, the pass is gone"):
+            machine.wait_until_fails("systemctl is-active fingerprint-login", timeout=10)
+            machine.fail("ls /run/fingerprint-login/pass/user-*")
 
         with subtest("the stored password opens the keyring"):
             bash = "/run/current-system/sw/bin/bash -c "
@@ -238,12 +276,58 @@
             machine.succeed(user("systemctl --user start fingerprint-keyring.service"))
             assert not keyring_locked(), "keyring still locked"
 
+        with subtest("the password works while the reader listens"):
+            log_out()
+            machine.wait_until_succeeds("grep -q listening /run/fingerprint-login/state", timeout=20)
+            scan("stranger")
+            machine.sleep(2)
+            machine.send_chars("forest\n")
+            logged_in(3)
+            machine.wait_until_fails("systemctl is-active fingerprint-login", timeout=10)
+
+        # Straight at PAM, as SDDM asks it. The listener is gone, so without a
+        # pass this waits for a finger that never comes.
+        def ask_pam(password=""):
+            return machine.execute(f"echo '{password}' | timeout 5 pamtester sddm tester authenticate")[0] == 0
+
+        def leave_pass(age):
+            machine.succeed(f"echo $(( $(cut -d. -f1 /proc/uptime) - {age} )) > /run/fingerprint-login/pass/user-tester")
+
+        with subtest("a pass works once, only fresh, and only root can leave one"):
+            assert not ask_pam(), "logged in with nothing"
+            leave_pass(0)
+            assert ask_pam(), "a fresh pass must work"
+            assert not ask_pam(), "a pass worked twice"
+            leave_pass(30)
+            assert not ask_pam(), "an old pass worked"
+            leave_pass(0)
+            assert not ask_pam("wrong"), "a pass excused a wrong password"
+            for name in ["tester", "sddm"]:
+                machine.fail(f"runuser -u {name} -- touch /run/fingerprint-login/pass/user-tester")
+                machine.fail(f"runuser -u {name} -- ls /run/fingerprint-login/pass")
+                machine.fail(f"runuser -u {name} -- touch /run/fingerprint-login/state")
+
+        with subtest("without the listener, Enter asks for the finger"):
+            log_out()
+            machine.succeed("systemctl stop fingerprint-login")
+            machine.sleep(2)
+            machine.send_chars("\n")
+            machine.sleep(3)
+            machine.screenshot("waiting-for-finger")
+            scan("stranger")
+            machine.sleep(1)
+            machine.screenshot("refused-finger")
+            scan("right")
+            logged_in(4)
+
         with subtest("no finger: the field is usable again after a while"):
             log_out()
+            machine.succeed("systemctl stop fingerprint-login")
+            machine.sleep(2)
             machine.send_chars("\n")
             machine.sleep(25)
             machine.send_chars("forest\n")
-            logged_in(4)
+            logged_in(5)
       '';
     };
   };
