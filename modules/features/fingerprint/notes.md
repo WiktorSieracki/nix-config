@@ -17,8 +17,7 @@ supports it; the driver comes from the `lbssousa/libfprint` fork.
   the sensor drops the first ACK of every session. Send throw-away version
   queries first.
 - noctalia's lock screen uses the PAM service `login` by default. Enabling the
-  fingerprint there would also put it in front of the login that unlocks the
-  keyring, hence the separate `noctalia` service.
+  fingerprint there would also put it in front of a tty login, hence the separate `noctalia` service.
 
 ## Recognition measured on the laptop (2026-12-26)
 
@@ -60,3 +59,29 @@ stays locked and the right one unlocks, also after three foreign fingers. `wtype
 under headless sway does not reach the lock screen, not even on the old settings.
 
 Not tried on the laptop yet: the lock screen after suspend.
+
+## Logging in with the finger (2026-12-27)
+
+At the login screen (SDDM): Enter on an empty password field, then the finger.
+Five touches or 15 seconds, after that the field is back. A typed password never
+waits for the reader. SDDM starts PAM only once something is submitted, so the
+reader cannot listen on its own there.
+
+A finger carries no password, so the login keyring stays locked and the first
+program that wants a secret asks for it. Once per account:
+
+```bash
+fingerprint-keyring          # asks for the login password, stores it
+fingerprint-keyring remove   # back to being asked
+```
+
+- The password goes to `~/.config/fingerprint/login-keyring.cred`, encrypted by
+  the TPM and a key only root can read. It does not open on another machine. It
+  does not protect against someone who gets into the account, or who changes the
+  system on the unencrypted disk of the whole stolen laptop.
+- After a password change run it again. The same goes for a cleared TPM: the
+  keyring then simply asks, nothing is lost.
+- `gnome-keyring-daemon --unlock` starts a second daemon instead of unlocking the
+  running one, hence `unlock-keyring.py`.
+- SDDM reports every refused touch as a failed login while PAM keeps waiting.
+  The `sddm-theme` greeter tells the two apart; the stock one says "failed" early.

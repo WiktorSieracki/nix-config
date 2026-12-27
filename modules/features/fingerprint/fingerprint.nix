@@ -20,8 +20,7 @@ in {
     services.fprintd = {
       enable = true;
       package = fprintdFor pkgs;
-      # Off by default and switched on per service below. Logging in stays on
-      # the password: it is what unlocks the login keyring.
+      # Off by default and switched on per service, below and in login.nix.
       enablePam = false;
     };
 

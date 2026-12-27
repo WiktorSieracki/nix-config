@@ -19,3 +19,9 @@ Switched on by hand, per account, because it lives in the app's own settings:
    desktop", with the desktop app running.
 
 The system password opens the vault as well once this is on.
+
+The app starts with the session, in the tray (`--autostart`). That needs the
+app's own "keep running in the background", which is on by default. The first
+unlock after a start takes the master password: Bitwarden can keep the vault key
+in the login keyring instead (untick "Require master password on app restart"),
+but then any program of the account can read it.

@@ -19,6 +19,12 @@ Rectangle {
     property bool busy: false
     property string message: ""
 
+    // Set by the feature on a machine with a fingerprint reader.
+    readonly property bool fingerprint: config.fingerprint === "true"
+    // What the reader says while it waits for a finger.
+    property string readerHint: ""
+    property bool readerRetry: false
+
     width: 1920
     height: 1080
     color: "#04211f"
@@ -37,16 +43,37 @@ Rectangle {
             return;
         busy = true;
         message = "";
+        readerHint = "";
+        readerRetry = false;
         sddm.login(userName, password.text, sessionIndex);
     }
 
     Connections {
         target: sddm
 
+        function onInformationMessage(text) {
+            if (!root.busy || !/finger|swipe|timed out/i.test(text))
+                return;
+            const refused = /failed|too short|centered|remove|timed out/i.test(text);
+            root.readerRetry = refused;
+            // The reader asks again right after a refusal; keep the refusal up.
+            if (refused)
+                root.readerHint = "Not recognised, touch the reader again";
+            else if (!root.readerHint)
+                root.readerHint = "Touch the fingerprint reader";
+        }
+
         function onLoginFailed() {
+            // SDDM also reports a refused touch this way, while the reader is
+            // still waiting for the next one.
+            if (root.readerRetry) {
+                root.readerRetry = false;
+                shake.restart();
+                return;
+            }
             root.busy = false;
             password.text = "";
-            root.message = "Wrong password";
+            root.message = root.readerHint ? "Fingerprint not recognised" : "Wrong password";
             password.forceActiveFocus();
             shake.restart();
         }
@@ -248,7 +275,7 @@ Rectangle {
                 Text {
                     anchors.centerIn: parent
                     visible: password.text === "" && !root.busy
-                    text: "Password"
+                    text: root.fingerprint ? "Password, or Enter for fingerprint" : "Password"
                     color: root.dimCream
                     opacity: 0.7
                     font.family: textFace.font.family
@@ -270,7 +297,7 @@ Rectangle {
                 width: parent.width
                 height: 24 * root.u
                 horizontalAlignment: Text.AlignHCenter
-                text: root.busy ? "Signing in…" : root.message || (keyboard.capsLock ? "Caps Lock is on" : "")
+                text: root.busy ? root.readerHint || "Signing in…" : root.message || (keyboard.capsLock ? "Caps Lock is on" : "")
                 color: root.message ? root.clay : root.dimCream
                 font.family: textFace.font.family
                 font.pixelSize: 19 * root.u

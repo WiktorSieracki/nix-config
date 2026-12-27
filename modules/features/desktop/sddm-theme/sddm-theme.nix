@@ -4,11 +4,17 @@
   # shown whole, with the clock, login and power actions resting on its dark
   # lowest steps. Enable it by listing "sddm-theme" in a host's features.json
   # `system` list; remove it to go back to native.
-  flake.modules.nixos.sddm-theme = {pkgs, ...}: let
+  flake.modules.nixos.sddm-theme = {
+    config,
+    lib,
+    pkgs,
+    ...
+  }: let
     forest-steps = pkgs.runCommandLocal "sddm-theme-forest-steps" {} ''
       theme=$out/share/sddm/themes/forest-steps
       mkdir -p $theme/fonts
-      cp ${./theme}/* $theme/
+      cp --no-preserve=mode ${./theme}/* $theme/
+      ${lib.optionalString config.services.fprintd.enable ''echo "fingerprint=true" >> $theme/theme.conf''}
       # The same file the `wallpapers` feature installs, so the two can't drift.
       cp ${../wallpapers/wallhaven_p92g1m.jpg} $theme/background.jpg
       fonts=${pkgs.fraunces}/share/fonts/opentype
