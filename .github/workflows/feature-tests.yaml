@@ -203,7 +203,7 @@ jobs:
     # fork may name its branch the same.
     if: >-
       !cancelled() && (github.event_name == 'workflow_dispatch' ||
-      (github.head_ref == 'update_flake_lock_action' &&
+      (github.head_ref == 'probe/ci-reporting' &&
       github.event.pull_request.head.repo.full_name == github.repository))
     needs: ci-ok
     runs-on: ubuntu-latest
@@ -241,7 +241,7 @@ jobs:
             -f context='Feature tests (dispatched)' -f state="$state" \
             -f description="$description" -f target_url="$RUN_URL"
       - name: Track the broken update
-        if: (github.head_ref || github.ref_name) == 'update_flake_lock_action'
+        if: (github.head_ref || github.ref_name) == 'probe/ci-reporting'
         run: |
           { echo; echo "Pull request: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pulls?q=head%3Aupdate_flake_lock_action"; } >> report.md
           .github/scripts/update-issue.sh "$RESULT" report.md
