@@ -1,0 +1,120 @@
+# voice — feature notes
+
+"Hej Claude" wakes it, "dzięki, to wszystko" or 30 s of silence ends it, "stop"
+cuts an answer, "wróć do poprzedniej" resumes the last conversation. `voice
+on|off|toggle|status`, also in the menu. Off really lets go of the microphone.
+Design: `docs/superpowers/specs/2026-12-28-voice-design.md`.
+
+## 2026-12-28 — it asks for no consent
+
+Wiktor's decision, with the risk named: a misheard sentence may delete files or
+send a mail for good. Sessions run with `bypassPermissions`, secret files are
+readable too, and Claude is told not to ask. The hook stays for one thing: after
+"stop" no further tool call starts. `VOICE_ASK=1` in the service's environment
+brings back the gate described below, which is still tested.
+
+## 2026-12-28 — screenshots and the model
+
+Two tools inside the service (`brain.Session.tools`, `screen.py`):
+
+- `screenshot` takes the monitor in use or all of them, and saves a PNG only when
+  asked to. The service starts before niri, so `WAYLAND_DISPLAY` and `NIRI_SOCKET`
+  are read from the user manager each time.
+- Symptom: the session dies with `CLIJSONDecodeError` after a picture.
+  Cause: the SDK reads at most 1 MiB per message; a PNG of a game is larger.
+  Fix: Claude gets a JPEG, and `max_buffer_size` is 32 MiB.
+- `use_model` is kept in `~/.local/state/voice/model` for later conversations. One
+  that no longer exists is skipped and Sonnet answers. Claude Code 2.1.353 does
+  not list `claude-opus-5-6` and logs `unrecognized_model`, but runs it.
+
+## 2026-12-28 — the gate (only with `VOICE_ASK=1`)
+
+`~/.claude/settings.json` has `defaultMode = bypassPermissions`. With the
+gate on, a conversation must not inherit that, so `gate.py` runs as a `PreToolUse` hook,
+which decides before any permission rule: with bypass on, a denied `touch` made
+no file. The settings are also not loaded (`setting_sources = ["project"]`),
+which leaves out the user's hooks and plugins. `~/.claude/CLAUDE.md` is passed
+along by hand.
+
+## 2026-12-28 — what Parakeet makes of short words
+
+Measured on a recording of Wiktor in the Arctis 7 and on synthetic voices:
+
+- "Hej Claude" becomes Hey Cloud, Hei Clauda, Хей Клод, Hej Klot, Hej Kloc.
+- "Tak" becomes Так, Tac, Tack, Tuck.
+- **"Nie" becomes Yeah, Ja, Nine, Нє.** None of these may ever count as a yes.
+
+Symptom: "stop" and a lone "tak" are not heard at all.
+Cause: Silero's `min_speech_duration` of 0.25 s drops them.
+Fix: 0.05 s, with the threshold at 0.35 instead of 0.5. Wiktor's "tak" and "stop",
+30 times each at different offsets, at full volume and at 30 %:
+
+| threshold, shortest | tak | stop | pieces in 61 s of room noise |
+| --- | --- | --- | --- |
+| 0.5, 0.1 s | 20 of 60 | 28 of 60 | 0 |
+| 0.5, 0.05 s | 55 of 60 | 60 of 60 | 0 |
+| 0.35, 0.05 s | 60 of 60 | 60 of 60 | 0 |
+
+Symptom: "top" for "stop", "ey" for "hey".
+Cause: the detector starts a piece after the first consonant.
+Fix: 0.25 s of sound from before it (`ears.LEAD_SECONDS`), and half a second of
+silence around it.
+
+## 2026-12-28 — what the gate leaves to a spoken yes
+
+From an independent review. Each has a test, so read it before loosening a rule:
+
+- An exception in a `PreToolUse` hook counts as "no opinion", and Claude Code's
+  own rules decide. Everything in the hook has to end in a no.
+- `td stats vacation --on` and `td stats goals` change Todoist.
+- A skill can run a command while it loads (`allowed-tools` and a `!` line).
+- `Grep` reads a `.env` inside an innocent folder, so a search asks when any file
+  below has a secret name. `Read` is free only under `~/Projects` and this repo.
+- `Grep` and `Glob` exist only when they are named in `tools`.
+
+## 2026-12-28 — threads in T3 Code
+
+With the gate on, looking at threads is free; starting one or writing to one asks, and the question
+is made from the command itself ("uruchomić wątek w projekcie nix-config: …").
+**A thread runs without the spoken gate**, so one "tak" covers all it does; that
+is why its task is read aloud up to 600 characters. Any form of the command the
+gate does not know is read as it is. `t3 thread list --json` is too long for one
+tool result, and Claude then asks to read a file; the plain list fits.
+
+## 2026-12-28 — cutting in
+
+Speak while it reads an answer: it falls silent after 0.7 s of speech, and what
+was said becomes the next question. Claude is told which sentence it was at.
+
+- A nod, a cough or a hum does not cut in. If it fell silent for one, it says
+  the sentence again. "Mhm" has no spelling: hummed, Parakeet writes Uh-huh, Mm,
+  Oh, Uh oh, so `conversation.HUM` goes by the shape of the word.
+- "Nie" sometimes comes out as "Yeah", which counts as a nod. "Stop" is sure.
+- A question about consent is not cut: only yes, no, "stop" and the goodbye count.
+- On speakers it hears itself. After the first echo it no longer falls silent at
+  the sound of speech, only once the text is known, until the conversation ends.
+
+## 2026-12-28 — pinning
+
+- `sherpa-onnx` needs its own export of Parakeet. The files of old Handy fail
+  with `'vocab_size' does not exist in the metadata`.
+- nixpkgs' `sherpa-onnx` has no phonemizer, so it cannot read Piper voices;
+  `piper-tts` does. The voice is `meski_wg_glos` from `WitoldG/polish_piper_models`,
+  chosen by Wiktor. Its page names no licence, so do not publish it in the cache.
+
+## 2026-12-28 — measured on desktopNixos
+
+Simulated microphone, real models and real Claude (Sonnet):
+
+| What | Result |
+| --- | --- |
+| end of "hej Claude" → listening | 0.5 s |
+| end of a question → first spoken word | 2.7–2.9 s |
+| "stop" → silence | 0.8 s |
+| start of cutting in → silence | 1.0 s |
+| no network → it says so | 7 s |
+| processor while nobody speaks | 0.7 % of one core |
+| memory of the service | 0.9 GB, 1.2 GB after use |
+
+False wakes: none in 333 minutes of Polish audiobooks (LibriVox: Zapolska,
+Reymont), measured with threshold 0.5.
