@@ -211,9 +211,11 @@ key.
 
 ## Weekly updates
 
-Every Monday `update-flake-lock.yaml` opens a PR with a new `flake.lock` and runs
-the full feature tests on it. Every Tuesday a T3 Code scheduled task on the VPS
-follows `.claude/skills/weekly-update/SKILL.md`: it repairs that PR, bumps the
+Every Monday `update-flake-lock.yaml` opens a PR with a new `flake.lock` and
+runs the full feature tests on it. A dispatched run reports its verdict on the
+PR as the commit status `Feature tests (dispatched)`, and a red update opens one
+tracking issue. Every Tuesday a T3 Code scheduled task on the VPS follows
+`.claude/skills/weekly-update/SKILL.md`: it repairs that PR, bumps the
 hand-pinned packages of enabled features, merges what is green and leaves a
 Todoist task to switch the desktop and the laptop. It never switches a host.
 

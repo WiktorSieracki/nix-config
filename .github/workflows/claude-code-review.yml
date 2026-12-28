@@ -1,28 +1,28 @@
 name: Claude Code Review
 
+# Reviews a pull request once and writes the result on it: inline comments, or
+# "No issues found". Pushes do not start it again: the plugin stops when Claude
+# has already commented, and it does not see its own inline comments, so another
+# run would repeat them. For a second look, re-run the job or mention @claude.
+
 on:
   pull_request:
-    types: [opened, synchronize, ready_for_review, reopened]
-    # Optional: Only run on specific file changes
-    # paths:
-    #   - "src/**/*.ts"
-    #   - "src/**/*.tsx"
-    #   - "src/**/*.js"
-    #   - "src/**/*.jsx"
+    types: [opened, ready_for_review]
 
 jobs:
   claude-review:
-    # Dependabot PRs are skipped: the action refuses bot-initiated runs
-    # ("Workflow initiated by non-human actor") and Dependabot runs get no
-    # access to the OAuth secret anyway. Feature tests still gate them.
-    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    # Bots (Dependabot, the flake.lock update) are skipped: the action refuses
+    # bot-initiated runs ("Workflow initiated by non-human actor"). So are forks:
+    # their runs get no access to the OAuth secret. Feature tests still gate them.
+    if: >-
+      github.event.pull_request.user.type != 'Bot' && !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository
 
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
-      pull-requests: read
-      issues: read
-      id-token: write
+      pull-requests: write # post the review
 
     steps:
       - name: Checkout repository
@@ -33,11 +33,39 @@ jobs:
       - name: Run Claude Code Review
         id: claude-review
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        env:
+          # The action ends the session at the first result message. With agents
+          # in the background that comes before any of them has answered.
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1'
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The job's own token has only the permissions above; the token of the
+          # Claude app could also push.
+          github_token: ${{ github.token }}
           plugin_marketplaces: 'https://github.com/anthropics/claude-code.git'
           plugins: 'code-review@claude-code-plugins'
-          prompt: '/code-review:code-review ${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
-          # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
-          # or https://code.claude.com/docs/en/cli-reference for available options
+          prompt: '/code-review:code-review ${{ github.repository }}/pull/${{ github.event.pull_request.number }} --comment'
+          # The action starts the server for inline comments only when its tool is
+          # listed here. The plugin's own list does not count.
+          # Without the reminder about agents Claude skims the diff alone and reports
+          # "No issues found" after 15 seconds.
+          claude_args: >-
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh search:*)"
+            --append-system-prompt "Launch the agents of every review step, however small the change looks. Never review the diff yourself instead of them, and never report that no issues were found unless the four review agents have answered. The pull request is checked out in the current directory. Tell every agent: read files with Read, Grep and Glob, and run gh commands on their own, without cd, pipes or redirects, because anything else is denied. If you decide that the pull request needs no review, say so and why in one gh pr comment."
 
+      # A green check with nothing on the pull request is how the review stayed
+      # broken for months.
+      - name: The review reached the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          since=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          count=0
+          for kind in issues pulls; do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/$kind/$PR/comments?per_page=100&since=$since" \
+              --jq '[.[] | select(.user.login == "github-actions[bot]")] | length')
+            count=$((count + n))
+          done
+          echo "$count comments since $since" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$count" = 0 ]; then echo "::error::Claude finished without writing anything on the pull request"; exit 1; fi

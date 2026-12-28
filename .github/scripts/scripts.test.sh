@@ -108,3 +108,50 @@ expect "the new ISO is served" new "$(cat "$dry/release/nixos.iso")"
 expect "its checksum matches" "nixos.iso: OK" "$(cd "$dry/release" && sha256sum -c checksums.txt)"
 expect "the next run recognises it" same "$(unchanged /nix/store/x-iso \
   "$(jq -n --rawfile body "$dry/notes" '{body: $body, assets: [{name: "nixos.iso"}, {name: "checksums.txt"}]}')")"
+
+job_error() { printf '%s\n' "$@" | sed 's/^/2026-12-28T13:10:39.9908298Z /' | bash "$dir/job-error.sh"; }
+expect "an evaluation error is the last one nix prints" "error: 'noctalia-shell' has been removed" \
+  "$(job_error "error:" "       … while evaluating the attribute 'drvPath'" "       error: 'noctalia-shell' has been removed" \
+    "##[error]Process completed with exit code 1.")"
+expect "a failed VM test shows its assertion" "AssertionError: t3code is 637 MB" \
+  "$(job_error "error: Cannot build '/nix/store/$hash-vm-test-run-feature-t3code.drv'." "       Reason: builder failed with exit code 1." \
+    "       Last 25 log lines:" "       > AssertionError: t3code is 637 MB" "##[error]Process completed with exit code 1.")"
+expect "a failed build names the package that broke, not what needed it" "Cannot build affine-0.26.7" \
+  "$(job_error "affine> Compiling error: x" "error: Cannot build '/nix/store/$hash-affine-0.26.7.drv'." \
+    "error: Cannot build '/nix/store/$hash-system-path.drv'.")"
+expect "a killed job says so" "no error message in the log" "$(job_error "building 'x'")"
+
+# shellcheck disable=SC2016 # Markdown backticks
+failed='- **host (desktopNixos)**: `error: gone`'
+expect "status of one failed job" "host (desktopNixos): error: gone" "$(bash "$dir/status-line.sh" <<<"$failed")"
+expect "status of two failed jobs" "host (desktopNixos): error: gone (+1 more)" "$(bash "$dir/status-line.sh" <<<"$failed
+$failed")"
+expect "a host comes before the plan" "host (desktopNixos): error: gone (+1 more)" "$(bash "$dir/status-line.sh" <<<"- **plan**: \`error: gone\`
+$failed")"
+long=$(bash "$dir/status-line.sh" <<<"${failed/gone/$(printf 'x%.0s' {1..300})}
+$failed")
+expect "a long error still fits a status" "140 (+1 more)" "${#long} ${long: -9}"
+expect "a red run without failed jobs" "Failed, see the run" "$(bash "$dir/status-line.sh" </dev/null)"
+
+# The tracking issue, against a stand-in for GitHub that keeps one issue.
+cat >"$dry/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1 $2" in
+  "api repos/o/r/issues"*) if [ -e "$ISSUE" ]; then echo 7; fi ;;
+  "issue create") echo create >>"$CALLS"; touch "$ISSUE" ;;
+  "issue comment") echo "comment $3" >>"$CALLS" ;;
+  "issue close") echo "close $3" >>"$CALLS"; rm "$ISSUE" ;;
+esac
+EOF
+track() {
+  : >"$dry/calls"
+  PATH="$dry/bin:$PATH" ISSUE="$dry/issue" CALLS="$dry/calls" GITHUB_REPOSITORY=o/r \
+    bash "$dir/update-issue.sh" "$1" "$dry/new" >/dev/null
+  paste -sd ' ' "$dry/calls"
+}
+expect "a green update with no issue does nothing" "" "$(track success)"
+expect "the first failure opens an issue" create "$(track failure)"
+expect "the second failure updates it" "comment 7" "$(track failure)"
+expect "a green update closes it" "close 7" "$(track success)"
+expect "a failure after that opens a new one" create "$(track failure)"
