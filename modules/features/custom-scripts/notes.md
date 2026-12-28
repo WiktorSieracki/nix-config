@@ -1,6 +1,6 @@
 # feature notes: custom-scripts
 
-*Last updated: 2026-12-25*
+*Last updated: 2026-12-28*
 
 ## Gotcha: do NOT move custom-scripts.nix — it uses builtins.readFile ./...
 
@@ -23,3 +23,15 @@ next to it.
   server drop connections (`MaxStartups 10:30:100`) and, with a passphrase, lock
   the client out before the question was shown (`PerSourcePenalties`).
 - **No progress meter** on a terminal for a repository that was fetched early.
+
+## 2026-12-28 (#92): `pull` updates the default branch, not the checkout
+
+- The loop now fetches everything (`git fetch --prune origin`) and then moves
+  only the default branch, so `git pull` is gone from it. The early fetches and
+  their limits above are unchanged.
+- **Another branch checked out**: main moves with a fetch from the repository
+  into itself. `update-ref` would be shorter, but it also moves a branch that
+  another worktree has checked out, and that worktree then shows everything as
+  modified. The fetch refuses, and the repository is reported as failed.
+- **`origin/HEAD`** is set by `git clone`, and by any fetch since git 2.48. Only
+  a renamed default branch needs one more connection (`remote set-head --auto`).
