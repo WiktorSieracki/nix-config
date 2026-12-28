@@ -36,7 +36,8 @@ class Talk(unittest.TestCase):
     def test_question_is_sent_after_silence(self):
         self.do(Speech("Hej Claude"))
         self.assertIn(StartTimer("question", 0.8), self.c.handle(Speech("Która")))
-        self.assertIn(CancelTimer("question"), self.c.handle(SpeechStarted()))
+        # Long enough for any speech, but never for good.
+        self.assertEqual(self.c.handle(SpeechStarted()), [StartTimer("question", 30)])
         self.do(Speech("godzina?"))
         self.assertEqual(self.do(Timeout("question")), [Play("thinking"), Send("Która godzina?")])
         self.state(State.THINKING)
@@ -54,6 +55,32 @@ class Talk(unittest.TestCase):
         self.assertIn(StartTimer("idle", 30), self.c.handle(Speech("Hej Claude")))
         self.assertEqual(self.do(Timeout("idle")), [Play("off"), Close()])
         self.state(State.WAITING)
+
+    def test_speech_that_never_ends_still_ends_the_conversation(self):
+        self.do(Speech("Hej Claude"))
+        self.assertEqual(self.c.handle(SpeechStarted()), [StartTimer("idle", 60)])
+        self.confirming()
+        self.assertEqual(self.c.handle(SpeechStarted()), [StartTimer("confirm", 45)])
+
+    def test_taking_a_question_back(self):
+        self.do(Speech("Hej Claude, usuń listę"), Speech("Stop."), Speech("co na obiad?"))
+        self.assertEqual(self.do(Timeout("question"))[-1], Send("co na obiad?"))
+        self.c = Conversation()
+        self.do(Speech("Hej Claude, usuń listę"))
+        self.assertEqual(self.do(Speech("Dzięki, to wszystko")), [Play("off"), Close()])
+
+    def test_that_is_all_may_end_an_order(self):
+        self.do(Speech("Hej Claude, dopisz mleko i chleb."), Speech("To wszystko."))
+        self.assertEqual(self.do(Timeout("question"))[-1], Send("dopisz mleko i chleb."))
+
+    def test_its_own_last_words_are_not_a_question(self):
+        self.ask_question()
+        self.do(Sentence("Masz dziś trzy rzeczy na liście."), TurnDone(), Spoken())
+        self.do(Speech("dziś trzy rzeczy na liście", overlap=True))
+        self.assertEqual(self.do(Timeout("question")), [])
+        # Speaking a moment too early is still heard.
+        self.do(Speech("przeczytaj mi pierwszą", overlap=True))
+        self.assertEqual(self.do(Timeout("question"))[-1], Send("przeczytaj mi pierwszą"))
 
     def test_a_cough_does_not_stop_the_idle_timer_for_good(self):
         self.do(Speech("Hej Claude"), SpeechStarted())

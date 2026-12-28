@@ -12,8 +12,9 @@ from .audio import FRAME, RATE
 # A pause this long ends a piece of speech. A question may have longer pauses:
 # see conversation.QUESTION_SECONDS.
 PAUSE_SECONDS = 0.4
-# The default of 0.25 s loses "stop" and a lone "tak".
-SHORTEST_SECONDS = 0.1
+# The defaults (0.5 and 0.25 s) lose "stop" and a lone "tak"; see notes.md.
+SENSITIVITY = 0.35
+SHORTEST_SECONDS = 0.05
 THREADS = 4
 # The detector cuts off the first consonant: "top" for "stop", "ey" for "hey".
 LEAD_SECONDS = 0.25
@@ -31,7 +32,7 @@ class Ears:
         config = sherpa_onnx.VadModelConfig()
         config.sample_rate = RATE
         config.silero_vad.model = str(models / "silero_vad.onnx")
-        config.silero_vad.threshold = 0.5
+        config.silero_vad.threshold = SENSITIVITY
         config.silero_vad.min_silence_duration = PAUSE_SECONDS
         config.silero_vad.min_speech_duration = SHORTEST_SECONDS
         config.silero_vad.max_speech_duration = LONGEST_SECONDS

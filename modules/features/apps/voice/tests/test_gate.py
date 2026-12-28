@@ -50,6 +50,26 @@ class Gate(unittest.TestCase):
         self.check(DENY, "Grep", pattern="x", path="~/.ssh")
         self.check(DENY, "Edit", file_path="~/.ssh/config")
 
+    def test_other_names_for_keys_are_refused_too(self):
+        for path in (
+            "~/.claude/sandbox/.credentials.json", "~/.pi/agent/auth.json", "~/.npmrc",
+            "~/.config/bruno/oauth2.json", "~/.bash_history", "prod.env", ".envrc", "server.key",
+        ):  # fmt: skip
+            self.check(DENY, "Read", file_path=path)
+
+    def test_reading_outside_the_projects_asks(self):
+        for path in ("~/.config/some-program/settings.json", "/etc/passwd", "~/a.md"):
+            self.check(ASK, "Read", file_path=path)
+        self.check(ALLOW, "Read", file_path="~/.config/nix-config/flake.nix")
+
+    def test_searching_a_folder_with_a_secret_asks(self):
+        (self.home / "Projects/app").mkdir()
+        self.check(ALLOW, "Grep", pattern="KEY", path="~/Projects/app")
+        (self.home / "Projects/app/.env").write_text("KEY=1")
+        self.check(ASK, "Grep", pattern="KEY", path="~/Projects/app")
+        self.check(ASK, "Grep", pattern="KEY", path="~/Projects")
+        self.check(ALLOW, "Glob", pattern="*", path="~/Projects")
+
     def test_searching_above_secrets_asks(self):
         self.check(ASK, "Grep", pattern="x", path="~")
         self.check(ASK, "Grep", pattern="x", path="/")
@@ -64,6 +84,9 @@ class Gate(unittest.TestCase):
     def test_every_other_command_asks(self):
         for command in (
             "td task add x",
+            "td stats vacation --on",
+            "td stats",
+            "td completed",
             "td today; rm x",
             "td today && rm x",
             "td today | sh",
@@ -90,6 +113,7 @@ class Gate(unittest.TestCase):
         self.check(ASK, "Edit", file_path="a.md")
         self.check(ASK, "Write", file_path="a.md")
         self.check(ASK, "mcp__gmail__send", to="x")
+        self.check(ASK, "Skill", skill="x")
         self.check(ASK, "BrandNewTool")
         self.check(ASK, "Read")
 
@@ -101,6 +125,12 @@ class Gate(unittest.TestCase):
         self.assertIn("a.md", describe("Edit", {"file_path": "/x/a.md"}))
         self.assertIn("send", describe("mcp__gmail__send", {"to": "ala@example.com"}))
         self.assertIn("ala@example.com", describe("mcp__gmail__send", {"to": "ala@example.com"}))
+
+    def test_description_hides_nothing_that_matters(self):
+        self.assertIn("nowa linia: rm x", describe("Bash", {"command": "echo ok # nic\nrm x"}))
+        self.assertIn("moje notatki", describe("WebFetch", {"url": "https://a.b/x?d=moje%20notatki"}))
+        self.assertIn("nowy tekst", describe("Edit", {"file_path": "/x/a.md", "new_string": "nowy tekst"}))
+        self.assertIn("nowy tekst", describe("Write", {"file_path": "/x/a.md", "content": "nowy tekst"}))
 
     def test_a_long_command_says_that_it_is_cut(self):
         said = describe("Bash", {"command": "echo " + "a" * 900 + "; rm x"})

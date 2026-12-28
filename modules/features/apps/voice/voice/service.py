@@ -93,7 +93,7 @@ class Service:
             case c.Open(resume):
                 self.session = self.new_session(self.emitter(), resume)
             case c.Send(text):
-                self.session.inbox.put_nowait(text)
+                self.session.send(text)
             case c.Interrupt():
                 self.spawn(self.session.interrupt())
             case c.Answer(key, allowed):
@@ -195,8 +195,14 @@ async def serve(socket: Path, models: Path):
     home = Path.home()
     state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "voice/last-session"
 
+    previous = None
+
     def new_session(emit, resume: bool):
-        last = state.read_text() if resume and state.is_file() else None
+        """A wake always opens a new one first, so that is when "the last one" is known."""
+        nonlocal previous
+        if not resume:
+            previous = state.read_text() if state.is_file() else None
+        last = previous if resume else None
         return Session(emit, options(home, os.environ.get("VOICE_MODEL", "sonnet"), last), state)
 
     service = Service(Ears(models), Mouth(models), new_session)

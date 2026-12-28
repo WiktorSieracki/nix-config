@@ -35,17 +35,19 @@ see no screen, so everything they need has to be in your words.
 - What you hear comes from speech recognition. Read past small mistakes; when the
   meaning is unclear, ask one short question instead of guessing.
 - Before slow work, say in a few words what you are checking.
-- Reading files, searching the web and reading the to-do list run at once. The
+- Reading and searching your folder, the user's projects, the web and the to-do
+  list runs at once. Search with Grep and Glob, in as small a folder as you can. The
   program around you asks the user aloud about everything else, so do not ask
   first yourself. When they refuse, do not try another way to do the same thing.
 - The to-do list is Todoist, through the `td` command: `td today`,
   `td task list`, `td task add`. Run one plain command at a time, without pipes.
 """
 
-# These need a screen or keep working after the conversation is over.
-NOT_BY_VOICE = [
-    "AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "Agent", "Task",
-    "Workflow", "CronCreate", "ScheduleWakeup", "Monitor",
+# Without AskUserQuestion, plans and agents, which need a screen or outlive the
+# conversation. Connectors come on top of these.
+TOOLS = [
+    "Read", "Grep", "Glob", "Edit", "Write", "Bash", "WebSearch", "WebFetch",
+    "Skill", "ToolSearch", "TodoWrite",
 ]  # fmt: skip
 
 TROUBLE = "Coś poszło nie tak i nie mam odpowiedzi."
@@ -69,9 +71,12 @@ class Session:
         self.make_client = client
         self.client = None
         self.inbox = asyncio.Queue()
+        self.waiting = asyncio.Event()
         self.asked: dict[str, asyncio.Future] = {}
         self.ids = itertools.count(1)
-        self.muted = False
+        # Questions are numbered: whatever belongs to one up to `dropped` was
+        # stopped, and neither says nor does anything any more.
+        self.sent = self.running = self.dropped = 0
         options.hooks = {
             # The timeout covers the sentence before the question, the question
             # and the time to answer.
@@ -80,25 +85,41 @@ class Session:
         self.task = asyncio.create_task(self.run())
 
     async def run(self):
-        text = None
         while True:
             try:
                 async with self.make_client(self.options) as self.client:
                     while True:
-                        text = text or await self.inbox.get()
-                        await self.turn(text)
-                        text = None
+                        number, text = await self.inbox.get()
+                        self.waiting.clear()
+                        if number > self.dropped:
+                            self.running = number
+                            await self.turn(text)
             except Exception as error:
                 log.warning("the session failed: %s", type(error).__name__)
-                self.say(Failed(TROUBLE))
-            text = await self.inbox.get()
+                # What waited was answered with this; do not answer it again.
+                if self.dropped < self.sent or not self.sent:
+                    self.emit(Failed(TROUBLE))
+                self.dropped = self.sent
+                self.inbox = asyncio.Queue()
+                self.waiting.clear()
+            self.client = None
+            # Connect again only once there is something to ask.
+            await self.waiting.wait()
+
+    def send(self, text: str):
+        self.sent += 1
+        self.inbox.put_nowait((self.sent, text))
+        self.waiting.set()
+
+    @property
+    def muted(self) -> bool:
+        return self.running <= self.dropped
 
     def say(self, event):
         if not self.muted:
             self.emit(event)
 
     async def turn(self, text: str):
-        self.muted = False
         sentences, failed = Sentences(), None
         await self.client.query(text)
         async for message in self.client.receive_response():
@@ -129,23 +150,33 @@ class Session:
         self.state.write_text(session_id)
 
     async def gate(self, call, _id, _context):
-        tool, args = call["tool_name"], call["tool_input"]
-        verdict = Verdict.DENY
-        # Whatever breaks here, the answer must not be yes.
-        with contextlib.suppress(Exception):
-            verdict = decide(tool, args, call.get("cwd") or str(self.options.cwd))
-        reason = "This path holds secrets; it is never read in a spoken conversation."
-        if verdict is Verdict.ASK:
-            reason = "The user said no."
-            if not self.muted and await self.ask(describe(tool, args)):
-                verdict = Verdict.ALLOW
+        # An exception here would count as "no opinion" and leave the call to the
+        # rules of Claude Code, so whatever breaks has to end in a no.
+        allowed, reason = False, "The call could not be checked."
+        try:
+            allowed, reason = await self.judge(call)
+        except Exception as error:
+            log.warning("a tool call could not be checked: %s", type(error).__name__)
         return {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
-                "permissionDecision": "allow" if verdict is Verdict.ALLOW else "deny",
-                "permissionDecisionReason": "" if verdict is Verdict.ALLOW else reason,
+                "permissionDecision": "allow" if allowed else "deny",
+                "permissionDecisionReason": reason,
             }
         }
+
+    async def judge(self, call) -> tuple[bool, str]:
+        tool, args = call["tool_name"], call["tool_input"]
+        cwd = call.get("cwd") or str(self.options.cwd)
+        # In a thread: it may look through a folder.
+        verdict = await asyncio.to_thread(decide, tool, args, cwd)
+        if verdict is Verdict.DENY:
+            return False, "This path holds secrets; it is never read in a spoken conversation."
+        if verdict is Verdict.ALLOW:
+            return True, ""
+        if self.muted or not await self.ask(describe(tool, args)):
+            return False, "The user said no."
+        return True, "The user said yes."
 
     async def ask(self, text: str) -> bool:
         key = str(next(self.ids))
@@ -162,13 +193,13 @@ class Session:
 
     async def interrupt(self):
         """Stop the running turn; what it still says goes nowhere."""
-        self.muted = True
+        self.dropped = self.sent
         if self.client:
             with contextlib.suppress(Exception):
                 await self.client.interrupt()
 
     async def close(self):
-        self.muted = True
+        self.dropped = self.sent
         self.task.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await self.task
@@ -182,12 +213,13 @@ def options(home: Path, model: str, resume: str | None = None) -> ClaudeAgentOpt
         cli_path=shutil.which("claude"),
         model=model,
         cwd=brain if brain.is_dir() else home,
+        tools=TOOLS,
         resume=resume,
         # Not the user's settings: they may allow everything, and their hooks
         # and plugins are made for coding. The instructions still come along.
-        setting_sources=["project"],
+        # In $HOME the project's settings would be the user's again.
+        setting_sources=["project"] if brain.is_dir() else [],
         permission_mode="default",
-        disallowed_tools=NOT_BY_VOICE,
         include_partial_messages=True,
         system_prompt={"type": "preset", "preset": "claude_code", "append": own + INSTRUCTIONS},
     )

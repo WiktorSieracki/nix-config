@@ -68,6 +68,8 @@ in {
         ExecStart = "${lib.getExe (mkVoice pkgs)} serve";
         # Claude Code and what it runs come from the user's own profile.
         Environment = "PATH=/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
+        # A core dump would put the last half minute of sound on the disk.
+        LimitCORE = 0;
         Restart = "always";
         RestartSec = 5;
       };

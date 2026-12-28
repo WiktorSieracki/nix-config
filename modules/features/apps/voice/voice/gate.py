@@ -5,19 +5,21 @@ everything. This runs as a PreToolUse hook, which comes before those rules.
 """
 
 import enum
+import os
 import re
 import shlex
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 # Nothing here changes a thing or sends one out. A web page does the latter:
 # its address can carry what was read before.
-FREE = {"WebSearch", "Skill", "ToolSearch", "TodoWrite"}
+# A skill may run commands while it loads, so it asks too.
+FREE = {"WebSearch", "ToolSearch", "TodoWrite"}
 SEARCH = {"Grep", "Glob"}
 FILES = {"Read", "Edit", "Write", "NotebookEdit"}
 
 TD_READS = {
-    ("today",), ("upcoming",), ("inbox",), ("completed",), ("stats",),
+    ("today",), ("upcoming",), ("inbox",), ("completed", "list"),
     ("task", "list"), ("task", "view"), ("project", "list"), ("project", "view"),
     ("section", "list"), ("label", "list"), ("comment", "list"), ("filter", "list"),
 }  # fmt: skip
@@ -28,7 +30,16 @@ SECRET_PLACES = (
     ".local/share/keyrings", ".mozilla", ".config/BraveSoftware",
     ".config/google-chrome", ".config/Bitwarden",
 )  # fmt: skip
-SECRET_NAMES = re.compile(r"^(secrets.*\.ya?ml|\.env(\..*)?|\.netrc|id_[a-z0-9]+)$", re.I)
+SECRET_NAMES = re.compile(
+    r"secrets?\b.*|.*credential.*|auth.*\.json|.*oauth.*|.*token.*|.*password.*"
+    r"|(.*\.)?env(\..*)?|\.envrc|\.netrc|\.npmrc|\.pgpass|.*_history|id_[a-z0-9]+"
+    r"|.*\.(key|pem|p12|pfx|kdbx|age)",
+    re.I,
+)
+# Read without asking; anywhere else a program may keep a key under any name.
+FREE_ROOTS = ("Projects", ".config/nix-config")
+# A search through more than this asks, because it cannot be checked in time.
+MOST_FILES = 50_000
 
 # About ten seconds of reading.
 LONGEST = 150
@@ -53,13 +64,27 @@ def _resolve(path: str, cwd: str) -> Path:
 
 
 def _secret(path: Path) -> bool:
-    return bool(SECRET_NAMES.match(path.name)) or any(
+    return bool(SECRET_NAMES.fullmatch(path.name)) or any(
         path.is_relative_to(place) for place in _places()
     )
 
 
-def _above_secrets(path: Path) -> bool:
-    return any(place.is_relative_to(path) for place in _places())
+def _free_place(path: Path) -> bool:
+    home = Path.home().resolve()
+    return any(path.is_relative_to(home / root) for root in FREE_ROOTS)
+
+
+def _holds_secrets(root: Path) -> bool:
+    """Would a search below here also read a file with a secret name?"""
+    seen = 0
+    for _, folders, files in os.walk(root):
+        # The search tool skips it as well.
+        if ".git" in folders:
+            folders.remove(".git")
+        seen += len(files) + len(folders)
+        if seen > MOST_FILES or any(map(SECRET_NAMES.fullmatch, files + folders)):
+            return True
+    return False
 
 
 def _reads_todo_list(command: str) -> bool:
@@ -82,15 +107,20 @@ def decide(tool: str, args: dict, cwd: str) -> Verdict:
         # Both spellings: the name of a link may be the only hint.
         if _secret(_resolve(path, cwd)) or _secret(Path(path)):
             return Verdict.DENY
-        return Verdict.ALLOW if tool == "Read" else Verdict.ASK
+        free = tool == "Read" and _free_place(_resolve(path, cwd))
+        return Verdict.ALLOW if free else Verdict.ASK
     if tool in SEARCH:
         root = _resolve(args.get("path") or ".", cwd)
         if _secret(root):
             return Verdict.DENY
-        pattern = args.get("pattern", "") if tool == "Glob" else ""
-        if _above_secrets(root) or pattern.startswith(("/", "~")) or ".." in pattern:
+        if not _free_place(root):
             return Verdict.ASK
-        return Verdict.ALLOW
+        if tool == "Glob":
+            # Names only, but the pattern can lead out of the folder.
+            pattern = args.get("pattern", "")
+            out = pattern.startswith(("/", "~")) or ".." in pattern
+            return Verdict.ASK if out else Verdict.ALLOW
+        return Verdict.ASK if _holds_secrets(root) else Verdict.ALLOW
     if tool == "Bash":
         free = _reads_todo_list(args.get("command", "")) and not args.get("run_in_background")
         return Verdict.ALLOW if free else Verdict.ASK
@@ -98,7 +128,8 @@ def decide(tool: str, args: dict, cwd: str) -> Verdict:
 
 
 def _cut(text: str) -> str:
-    text = " ".join(text.split())
+    # A line break starts a new command, so it must be heard.
+    text = " ".join(re.sub(r"\s*\n\s*", " , nowa linia: ", text.strip()).split())
     if len(text) <= LONGEST:
         return text
     return f"{text[:LONGEST]}. To nie wszystko, reszty nie czytam"
@@ -110,11 +141,20 @@ def describe(tool: str, args: dict) -> str:
     if tool == "Bash":
         what = f"uruchomić polecenie: {_cut(args.get('command', ''))}"
     elif tool in ("Edit", "NotebookEdit"):
-        what = f"zmienić plik {path.name} w folderze {path.parent.name}"
+        new = args.get("new_string") or args.get("new_source") or ""
+        change = f"wstawić: {_cut(new)}" if new else "usunąć fragment"
+        what = f"zmienić plik {path.name} w folderze {path.parent.name} i {change}"
     elif tool == "Write":
         what = f"zapisać plik {path.name} w folderze {path.parent.name}"
+        if args.get("content"):
+            what += f" z treścią: {_cut(args['content'])}"
     elif tool == "WebFetch":
-        what = f"otworzyć stronę {urlparse(args.get('url', '')).hostname or 'bez adresu'}"
+        url = urlparse(args.get("url", ""))
+        what = f"otworzyć stronę {url.hostname or 'bez adresu'}"
+        if extra := unquote(f"{url.query} {url.fragment}").strip():
+            what += f" i wysłać jej w adresie: {_cut(extra)}"
+        elif len(url.path) > 80:
+            what += f" pod długim adresem: {_cut(unquote(url.path))}"
     elif tool in SEARCH:
         what = f"przeszukać {_cut(str(args.get('path') or args.get('pattern') or ''))}"
     else:

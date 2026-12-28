@@ -4,12 +4,17 @@ No audio, clock or network here, so every rule can be tested in a line or two.
 """
 
 import enum
+import re
 from collections import deque
 from dataclasses import dataclass, field
 
 from .phrases import Kind, parse
 
 IDLE_SECONDS = 30
+# Longer than any single piece of speech (ears.LONGEST_SECONDS). A timer waits
+# this much longer once speech began, instead of for good: a headset that is
+# switched off may start a piece and never end it.
+SPEECH_SECONDS = 30
 CONFIRM_SECONDS = 15
 # Added to the pause that ends a piece of speech (ears.PAUSE_SECONDS), this
 # gives the 1.2 s of silence that end a question.
@@ -150,6 +155,7 @@ class Conversation:
     asked: Ask | None = None
     turn_done: bool = True
     talking: bool = False
+    said: str = ""
     out: list = field(default_factory=list)
 
     def handle(self, event) -> list:
@@ -195,10 +201,12 @@ class Conversation:
 
     def _started(self):
         if self.state is State.LISTENING:
-            # Speech may last longer than either timer.
-            self._cancel("idle", "question")
+            if self.question:
+                self._start("question", SPEECH_SECONDS)
+            else:
+                self._start("idle", SPEECH_SECONDS + IDLE_SECONDS)
         elif self.state is State.CONFIRMING:
-            self._cancel("confirm")
+            self._start("confirm", SPEECH_SECONDS + CONFIRM_SECONDS)
 
     def _heard(self, speech: Speech):
         heard = parse(speech.text)
@@ -207,6 +215,8 @@ class Conversation:
                 self._open(resume=False)
                 self._question(heard.rest)
         elif self.state is State.LISTENING:
+            if speech.overlap and self._echo(speech.text):
+                return self._question("")
             self._question(heard.rest if heard.kind is Kind.WAKE else speech.text)
         elif heard.kind is Kind.CLOSE:
             self._close()
@@ -215,17 +225,26 @@ class Conversation:
         elif self.state is State.CONFIRMING:
             self._confirm(heard.kind, speech)
 
+    def _echo(self, text: str) -> bool:
+        """Claude's own last words, from a speaker or a loud headset."""
+        heard = re.findall(r"\w+", text.lower())
+        said = set(re.findall(r"\w+", self.said.lower()))
+        return bool(heard) and sum(word in said for word in heard) >= 0.6 * len(heard)
+
     def _question(self, text: str):
         """A piece of a question; the silence after it decides whether more comes."""
         kind = parse(text).kind
-        if not self.question:
-            if kind is Kind.CLOSE:
+        if kind is Kind.CLOSE:
+            # "Kup mleko i chleb. To wszystko." ends the order, not the talk.
+            if not self.question or re.search(r"dzi[ęe]?k|koniec", text.lower()):
                 return self._close()
-            if kind is Kind.RESUME:
-                self.out.append(Close())
-                return self._open(resume=True)
-            if kind is Kind.STOP:
-                text = ""
+            text = ""
+        elif kind is Kind.STOP:
+            self.question = []
+            text = ""
+        elif kind is Kind.RESUME and not self.question:
+            self.out.append(Close())
+            return self._open(resume=True)
         if text:
             self.question.append(text)
         if self.question:
@@ -242,7 +261,7 @@ class Conversation:
     # --- time
 
     def _timeout(self, name: str):
-        if name == "question" and self.state is State.LISTENING:
+        if name == "question" and self.state is State.LISTENING and self.question:
             self.out.append(Play("thinking"))
             self.out.append(Send(" ".join(self.question)))
             self.question = []
@@ -273,6 +292,8 @@ class Conversation:
             self._cancel("still", "idle", "question")
             self.state = State.SPEAKING
             self.talking = True
+            self.question = []
+            self.said = item.text
             self.out.append(Say(item.text))
         elif self.turn_done and self.state is not State.LISTENING:
             self._listen()

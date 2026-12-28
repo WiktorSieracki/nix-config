@@ -1,7 +1,9 @@
 import asyncio
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, SystemMessage
 from claude_agent_sdk.types import StreamEvent
@@ -60,7 +62,11 @@ class Brain(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.tmp = Path(tmp.name)
+        self.tmp = Path(tmp.name).resolve()
+        (self.tmp / "Projects").mkdir()
+        home = mock.patch.dict(os.environ, HOME=str(self.tmp))
+        home.start()
+        self.addCleanup(home.stop)
         self.events = []
         FakeClient.turns, FakeClient.broken = [], False
 
@@ -72,7 +78,7 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.session.close)
 
     async def say(self, text="pytanie"):
-        self.session.inbox.put_nowait(text)
+        self.session.send(text)
         await asyncio.sleep(0.02)
 
     async def test_streams_sentences(self):
@@ -117,7 +123,7 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.events[1:], [Sentence("Jestem."), TurnDone()])
 
     async def gate(self, tool, **args):
-        call = {"tool_name": tool, "tool_input": args, "cwd": str(self.tmp)}
+        call = {"tool_name": tool, "tool_input": args, "cwd": str(self.tmp / "Projects")}
         return asyncio.create_task(self.session.gate(call, None, None))
 
     def decision(self, task):
@@ -125,7 +131,8 @@ class Brain(unittest.IsolatedAsyncioTestCase):
 
     async def test_gate(self):
         self.start([])
-        free = await self.gate("Read", file_path="a.md")
+        self.session.sent = self.session.running = 1
+        free = await self.gate("Glob", pattern="*")
         secret = await self.gate("Read", file_path=".env")
         yes = await self.gate("Bash", command="ls")
         no = await self.gate("Bash", command="rm x")
@@ -141,6 +148,7 @@ class Brain(unittest.IsolatedAsyncioTestCase):
 
     async def test_gate_refuses_what_it_cannot_read_and_after_an_interrupt(self):
         self.start([])
+        self.session.sent = self.session.running = 1
         odd = await self.gate("Read", file_path=7)
         await self.session.interrupt()
         late = await self.gate("Bash", command="ls")
@@ -152,6 +160,32 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         (self.tmp / ".claude").mkdir()
         (self.tmp / ".claude/CLAUDE.md").write_text("my rules")
         o = options(self.tmp, "sonnet")
-        self.assertEqual((o.setting_sources, o.permission_mode), (["project"], "default"))
+        # In $HOME the project's settings are the user's.
+        self.assertEqual((o.cwd, o.setting_sources, o.permission_mode), (self.tmp, [], "default"))
         self.assertIn("my rules", o.system_prompt["append"])
-        self.assertEqual(o.cwd, self.tmp)
+        (self.tmp / "Projects/second-brain").mkdir()
+        self.assertEqual(options(self.tmp, "sonnet").setting_sources, ["project"])
+
+    async def test_a_question_stopped_before_the_session_is_ready_is_never_asked(self):
+        self.start([delta("B. "), result()])
+        self.session.send("A")
+        await self.session.interrupt()
+        await self.say("B")
+        self.assertEqual(FakeClient.last.asked, ["B"])
+        self.assertEqual(self.events, [Sentence("B."), TurnDone()])
+
+    async def test_a_question_that_failed_is_not_answered_later(self):
+        FakeClient.broken = True
+        self.start([delta("B. "), result()])
+        await self.say("A")
+        await self.say("B")
+        self.assertEqual(FakeClient.last.asked, ["B"])
+        self.assertEqual(self.events, [Failed(TROUBLE), Sentence("B."), TurnDone()])
+
+    async def test_an_error_in_the_gate_is_a_no(self):
+        self.start([])
+        self.session.sent = self.session.running = 1
+        with mock.patch("voice.brain.describe", side_effect=ValueError), self.assertLogs("voice"):
+            task = await self.gate("Bash", command="touch x")
+            await task
+        self.assertEqual(self.decision(task), "deny")

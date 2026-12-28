@@ -73,6 +73,9 @@ class FakeSession:
         self.inbox = asyncio.Queue()
         self.closed = self.stopped = False
 
+    def send(self, text):
+        self.inbox.put_nowait(text)
+
     async def interrupt(self):
         self.stopped = True
 
