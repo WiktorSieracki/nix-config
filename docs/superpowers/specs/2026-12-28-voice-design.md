@@ -78,6 +78,9 @@ with `fetchurl` like Handy's model.
 
 ## Permissions
 
+Changed the same day: the user chose to be asked about nothing, so everything
+runs at once. What follows holds only with `VOICE_ASK=1`.
+
 A gate sees every tool call. It must not rely on `settings.json`, whose allow
 rules could let a call through without asking.
 

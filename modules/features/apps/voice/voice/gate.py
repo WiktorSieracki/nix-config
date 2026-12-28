@@ -2,6 +2,7 @@
 
 Claude Code's own permission rules are not enough: the user's settings may allow
 everything. This runs as a PreToolUse hook, which comes before those rules.
+Only used with VOICE_ASK=1; the user chose to be asked about nothing.
 """
 
 import enum
@@ -16,7 +17,7 @@ from urllib.parse import unquote, urlparse
 # Nothing here changes a thing or sends one out. A web page does the latter:
 # its address can carry what was read before.
 # A skill may run commands while it loads, so it asks too.
-FREE = {"WebSearch", "ToolSearch", "TodoWrite"}
+FREE = {"WebSearch", "ToolSearch", "TodoWrite", "mcp__voice__screenshot", "mcp__voice__use_model"}
 SEARCH = {"Grep", "Glob"}
 FILES = {"Read", "Edit", "Write", "NotebookEdit"}
 

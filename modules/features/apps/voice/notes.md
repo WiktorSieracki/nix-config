@@ -5,10 +5,32 @@ cuts an answer, "wróć do poprzedniej" resumes the last conversation. `voice
 on|off|toggle|status`, also in the menu. Off really lets go of the microphone.
 Design: `docs/superpowers/specs/2026-12-28-voice-design.md`.
 
-## 2026-12-28 — the user's Claude Code settings allow everything
+## 2026-12-28 — it asks for no consent
 
-`~/.claude/settings.json` has `defaultMode = bypassPermissions`. A spoken
-conversation must not inherit that, so `gate.py` runs as a `PreToolUse` hook,
+Wiktor's decision, with the risk named: a misheard sentence may delete files or
+send a mail for good. Sessions run with `bypassPermissions`, secret files are
+readable too, and Claude is told not to ask. The hook stays for one thing: after
+"stop" no further tool call starts. `VOICE_ASK=1` in the service's environment
+brings back the gate described below, which is still tested.
+
+## 2026-12-28 — screenshots and the model
+
+Two tools inside the service (`brain.Session.tools`, `screen.py`):
+
+- `screenshot` takes the monitor in use or all of them, and saves a PNG only when
+  asked to. The service starts before niri, so `WAYLAND_DISPLAY` and `NIRI_SOCKET`
+  are read from the user manager each time.
+- Symptom: the session dies with `CLIJSONDecodeError` after a picture.
+  Cause: the SDK reads at most 1 MiB per message; a PNG of a game is larger.
+  Fix: Claude gets a JPEG, and `max_buffer_size` is 32 MiB.
+- `use_model` is kept in `~/.local/state/voice/model` for later conversations. One
+  that no longer exists is skipped and Sonnet answers. Claude Code 2.1.353 does
+  not list `claude-opus-5-6` and logs `unrecognized_model`, but runs it.
+
+## 2026-12-28 — the gate (only with `VOICE_ASK=1`)
+
+`~/.claude/settings.json` has `defaultMode = bypassPermissions`. With the
+gate on, a conversation must not inherit that, so `gate.py` runs as a `PreToolUse` hook,
 which decides before any permission rule: with bypass on, a denied `touch` made
 no file. The settings are also not loaded (`setting_sources = ["project"]`),
 which leaves out the user's hooks and plugins. `~/.claude/CLAUDE.md` is passed
@@ -52,7 +74,7 @@ From an independent review. Each has a test, so read it before loosening a rule:
 
 ## 2026-12-28 — threads in T3 Code
 
-Looking at threads is free; starting one or writing to one asks, and the question
+With the gate on, looking at threads is free; starting one or writing to one asks, and the question
 is made from the command itself ("uruchomić wątek w projekcie nix-config: …").
 **A thread runs without the spoken gate**, so one "tak" covers all it does; that
 is why its task is read aloud up to 600 characters. Any form of the command the

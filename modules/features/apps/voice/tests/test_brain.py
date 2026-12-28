@@ -28,6 +28,7 @@ class FakeClient:
 
     turns = []
     broken = False
+    model = None
 
     def __init__(self, options):
         self.options = options
@@ -49,6 +50,11 @@ class FakeClient:
 
     async def interrupt(self):
         self.interrupted.set()
+
+    async def set_model(self, model):
+        if model == "gone":
+            raise ValueError("no such model")
+        self.model = model
 
     async def receive_response(self):
         for message in FakeClient.turns.pop(0):
@@ -122,6 +128,51 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(FakeClient.last.asked, ["halo"])
         self.assertEqual(self.events[1:], [Sentence("Jestem."), TurnDone()])
 
+    async def tool(self, name, **args):
+        found = next(tool for tool in self.session.tools() if tool.name == name)
+        return await found.handler(args)
+
+    async def test_the_model_changes_and_stays(self):
+        self.start([result()])
+        await self.say()
+        self.assertFalse((await self.tool("use_model", model="claude-opus-5-6"))["is_error"])
+        self.assertEqual(FakeClient.last.model, "claude-opus-5-6")
+        refused = await self.tool("use_model", model="gone")
+        self.assertTrue(refused["is_error"])
+        await self.session.close()
+        self.start([result()])
+        await self.say()
+        self.assertEqual(FakeClient.last.model, "claude-opus-5-6")
+
+    async def test_a_chosen_model_that_is_gone_does_not_break_the_conversation(self):
+        (self.tmp / "state").mkdir()
+        (self.tmp / "state/model").write_text("gone")
+        self.start([delta("Jestem. "), result()])
+        with self.assertLogs("voice"):
+            await self.say()
+        self.assertEqual(self.events, [Sentence("Jestem."), TurnDone()])
+
+    async def test_screenshot(self):
+        self.start([])
+        with mock.patch("voice.brain.capture", return_value=(b"png", Path("/x.png"))) as capture:
+            image, kept = (await self.tool("screenshot", keep=True))["content"]
+        capture.assert_called_once_with(False, True)
+        self.assertEqual((image["type"], image["data"], kept["text"]), ("image", "cG5n", "Saved as /x.png"))
+        with mock.patch("voice.brain.capture", side_effect=OSError("no display")):
+            self.assertTrue((await self.tool("screenshot"))["is_error"])
+
+    async def test_without_questions_everything_runs_until_stop(self):
+        self.start([])
+        self.session.asks = False
+        self.session.sent = self.session.running = 1
+        run = await self.gate("Bash", command="rm x")
+        await asyncio.sleep(0.02)
+        await self.session.interrupt()
+        late = await self.gate("Bash", command="rm y")
+        await asyncio.sleep(0.02)
+        self.assertEqual((self.decision(run), self.decision(late)), ("allow", "deny"))
+        self.assertEqual(self.events, [])
+
     async def gate(self, tool, **args):
         call = {"tool_name": tool, "tool_input": args, "cwd": str(self.tmp / "Projects")}
         return asyncio.create_task(self.session.gate(call, None, None))
@@ -161,7 +212,13 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         (self.tmp / ".claude/CLAUDE.md").write_text("my rules")
         o = options(self.tmp, "sonnet")
         # In $HOME the project's settings are the user's.
-        self.assertEqual((o.cwd, o.setting_sources, o.permission_mode), (self.tmp, [], "default"))
+        self.assertEqual((o.cwd, o.setting_sources, o.permission_mode), (self.tmp, [], "bypassPermissions"))
+        self.assertGreater(o.max_buffer_size, 20_000_000)
+        self.assertIn("Never ask", o.system_prompt["append"])
+        asking = options(self.tmp, "sonnet", asks=True)
+        self.assertEqual(asking.permission_mode, "default")
+        self.assertIn("asks the user aloud", asking.system_prompt["append"])
+        self.assertNotIn("{consent}", o.system_prompt["append"] + asking.system_prompt["append"])
         self.assertIn("my rules", o.system_prompt["append"])
         (self.tmp / "Projects/second-brain").mkdir()
         self.assertEqual(options(self.tmp, "sonnet").setting_sources, ["project"])

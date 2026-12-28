@@ -195,6 +195,8 @@ async def serve(socket: Path, models: Path):
     home = Path.home()
     state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "voice/last-session"
 
+    # The user chose to be asked about nothing. VOICE_ASK=1 brings the questions back.
+    asks = os.environ.get("VOICE_ASK") == "1"
     previous = None
 
     def new_session(emit, resume: bool):
@@ -203,7 +205,7 @@ async def serve(socket: Path, models: Path):
         if not resume:
             previous = state.read_text() if state.is_file() else None
         last = previous if resume else None
-        return Session(emit, options(home, os.environ.get("VOICE_MODEL", "sonnet"), last), state)
+        return Session(emit, options(home, os.environ.get("VOICE_MODEL", "sonnet"), last, asks), state)
 
     service = Service(Ears(models), Mouth(models), new_session)
     log.info("models loaded in %.1f s", time.monotonic() - started)

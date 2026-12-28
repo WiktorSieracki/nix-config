@@ -35,7 +35,7 @@
   mkVoice = pkgs:
     pkgs.writeShellApplication {
       name = "voice";
-      runtimeInputs = [pkgs.pipewire];
+      runtimeInputs = [pkgs.pipewire pkgs.grim];
       runtimeEnv = {
         PYTHONPATH = "${source}:${piperPath pkgs}";
         PYTHONDONTWRITEBYTECODE = "1";
