@@ -8,11 +8,24 @@
   # binds its IPC). These packages go into the niri module so `noctalia-shell`
   # and `noctalia-ipc` resolve via PATH (/run/current-system/sw/bin) — a stable
   # name instead of a per-generation store path.
-  flake.modules.nixos.niri = {pkgs, ...}: {
-    environment.systemPackages = [
-      self.packages.${pkgs.stdenv.hostPlatform.system}.myNoctalia
-      self.packages.${pkgs.stdenv.hostPlatform.system}.noctalia-ipc
-    ];
+  flake.modules.nixos.niri = {
+    pkgs,
+    lib,
+    config,
+    ...
+  }: {
+    options.noctalia.keepAwake = lib.mkEnableOption ''
+      keep-awake at login: the screen neither turns off nor locks when idle,
+      until the bar toggle says otherwise'';
+
+    config.environment = {
+      systemPackages = [
+        self.packages.${pkgs.stdenv.hostPlatform.system}.myNoctalia
+        self.packages.${pkgs.stdenv.hostPlatform.system}.noctalia-ipc
+      ];
+      # noctalia is one package for all hosts; its startup hook looks for this file.
+      etc."noctalia/keep-awake" = lib.mkIf config.noctalia.keepAwake {text = "";};
+    };
   };
 
   perSystem = {
@@ -767,11 +780,11 @@
           #      cache (new machine / VM / cleared cache) would fall back to the
           #      bundled default instead of ours;
           #   2. keep-awake — the manual idle inhibitor is runtime-only state
-          #      with no settings key, so this machine defaults to inhibited
-          #      (no screen-off, no idle lock) until the bar toggle turns it off.
+          #      with no settings key. Only for hosts that set
+          #      `noctalia.keepAwake`; elsewhere the idle timeouts below apply.
           # noctalia-ipc resolves the client from the running instance, so the
           # pair can't drift across generations.
-          startup = "${ipc} call wallpaper set ${wallpaper} all; ${ipc} call idleInhibitor enable";
+          startup = "${ipc} call wallpaper set ${wallpaper} all; if [ -e /etc/noctalia/keep-awake ]; then ${ipc} call idleInhibitor enable; fi";
           session = "";
           colorGeneration = "";
           enabled = true;
