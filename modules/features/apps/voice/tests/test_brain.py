@@ -8,7 +8,7 @@ from unittest import mock
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, SystemMessage
 from claude_agent_sdk.types import StreamEvent
 
-from voice import screen, windows
+from voice import draw, screen, windows
 from voice.brain import ERRORS, NO_CONNECTION, TROUBLE, Memory, Session, options
 from voice.conversation import Ask, Failed, Sentence, TurnDone
 from voice.screen import Monitor
@@ -305,6 +305,21 @@ class Brain(unittest.IsolatedAsyncioTestCase):
             self.assertTrue((await self.tool("window_read", window="mail"))["is_error"])
             done = await self.tool("window_act", element=3, action="type", text="x")
             self.assertEqual(done["content"][0]["text"], "(3, 'type', 'x')")
+
+    async def test_drawing(self):
+        self.start([])
+        self.desk()
+        shapes = [{"kind": "label", "points": [[5, 5]], "text": "tu"}]
+        with mock.patch.object(draw, "show", mock.AsyncMock(return_value=12.0)) as show:
+            seen = (await self.tool("draw", monitor="right", shapes=shapes, seconds=12))["content"]
+            self.assertEqual((seen[0]["text"], seen[1]["type"]), ("Drawn for 12 seconds.", "image"))
+            self.assertIn("HDMI-A-2", seen[2]["text"])
+            self.assertEqual((show.await_args.args[0].name, *show.await_args.args[1:]), ("HDMI-A-2", shapes, 12))
+            self.assertTrue((await self.tool("draw", monitor="third", shapes=shapes, seconds=12))["is_error"])
+        with mock.patch.object(draw, "erase", mock.AsyncMock(side_effect=[1, 0])) as erase:
+            self.assertEqual((await self.tool("erase"))["content"][0]["text"], "Gone.")
+            self.assertIn("Nothing", (await self.tool("erase", monitor="left"))["content"][0]["text"])
+            self.assertEqual([call.args[0] and call.args[0].name for call in erase.await_args_list], [None, "DP-6"])
 
     def test_the_hidden_desktop_comes_along_when_it_is_installed(self):
         with mock.patch.dict(os.environ, PATH=str(self.tmp)):

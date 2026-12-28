@@ -20,7 +20,7 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import StreamEvent
 
-from . import screen, windows
+from . import draw, screen, windows
 from .conversation import CONFIRM_SECONDS, Ask, Failed, Sentence, TurnDone
 from .gate import Verdict, decide, describe
 from .text import Sentences
@@ -84,6 +84,21 @@ the window they are in. What a command can do, do with the command. Otherwise:
   focus-window --id <id>` brings a window to the front. The user shares the mouse
   with you: if something moved by itself, look again.
 - Say what you see or did in words, never positions.
+
+## Drawing on the screen
+
+`draw` shows the user a place on their screen: it draws on top of their windows,
+takes no clicks and no focus, and goes away by itself. Use it when they ask where
+something is or to be shown something, and when pointing helps more than words.
+
+- Take a screenshot first and take the positions from it. The answer has a new
+  picture: when the drawing misses, draw again; that replaces it.
+- Draw little: one or two shapes, a text of a few words in Polish. Leave what you
+  point at readable, so a box or circle goes around it with some room.
+- Choose the seconds so that it stays while you speak and the user looks: about
+  fifteen for one thing, up to a minute for several steps. `erase` takes it away
+  sooner, when they ask or before you look at what lies below.
+- Say as well what you marked, in words.
 
 ## Threads in T3 Code
 
@@ -351,6 +366,44 @@ class Session:
             await (screen.write(args["text"]) if args.get("text") else screen.press(args["keys"]))
             return await result()
 
+        point = {"type": "array", "items": whole, "minItems": 2, "maxItems": 2}
+        shape = form(
+            "kind points",
+            kind={"enum": list(draw.KINDS)},
+            points={
+                "type": "array",
+                "items": point,
+                "description": "[x, y] in the picture. box, circle: two opposite corners around the thing."
+                " arrow: start, then tip. underline: its two ends. line: freehand, through all points."
+                " label: where its top left corner goes.",
+            },
+            text={"type": "string", "description": "A few words beside the shape. A label is only this."},
+            colour={"enum": list(draw.COLOURS), "description": "red unless given."},
+        )
+
+        @tool(
+            "draw",
+            "Draw on top of the user's windows, at positions in the latest picture of that monitor. Replaces"
+            " what was drawn there. Takes no clicks or focus and disappears by itself. Returns a new picture.",
+            form(
+                "monitor shapes seconds",
+                monitor={**which, "description": "Its name, left or right."},
+                shapes={"type": "array", "items": shape},
+                seconds={"type": "number", "description": "How long it stays, 2 to 300."},
+            ),
+        )
+        @careful
+        async def draw_on_screen(args):
+            monitor = await screen.choose(args["monitor"])
+            seconds = await draw.show(monitor, args["shapes"], args["seconds"])
+            return [*text(f"Drawn for {seconds:g} seconds.")["content"], *await result(monitor.name)]
+
+        @tool("erase", "Take away what you drew on the screen.", form(monitor={**which, "description": "Empty: all."}))
+        @careful
+        async def erase(args):
+            monitor = await screen.choose(args["monitor"]) if args.get("monitor") else None
+            return text("Gone." if await draw.erase(monitor) else "Nothing was drawn any more.")["content"]
+
         @tool("use_model", "Change the Claude model of this and later conversations.", {"model": str})
         async def use_model(args):
             try:
@@ -361,7 +414,7 @@ class Session:
             self.chosen.write_text(args["model"])
             return text(f"From the next answer on: {args['model']}")
 
-        return [screenshot, window_list, window_read, window_act, mouse, keyboard, use_model]
+        return [screenshot, window_list, window_read, window_act, draw_on_screen, erase, mouse, keyboard, use_model]
 
     async def choose_model(self):
         """The one picked last. If it is gone, the default one still answers."""

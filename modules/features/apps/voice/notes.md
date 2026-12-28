@@ -82,6 +82,30 @@ is why its task is read aloud up to 600 characters. Any form of the command the
 gate does not know is read as it is. `t3 thread list --json` is too long for one
 tool result, and Claude then asks to read a file; the plain list fits.
 
+## 2026-12-28 — drawing on the screen
+
+`draw` shows a box, circle, arrow, underline, freehand line or label on top of the
+user's windows; `erase` takes it away sooner. `draw.py` starts one small quickshell
+per monitor (`drawing.qml`), a layer-shell surface on the overlay layer.
+
+- Why quickshell: noctalia already brings Qt, so it adds four small packages, and
+  text and curves come for free. A drawing shows after 0.14 s.
+- It is a process of its own, not a noctalia plugin: noctalia runs since login and
+  would keep the old code after a rebuild, and a fault here cannot take the bar down.
+- Not in the way: an empty input region (`mask: Region {}`) lets clicks through and
+  `keyboardFocus: None` leaves the focus. The overlay layer is above fullscreen
+  windows too.
+- Positions are pixels of the screenshot, passed on as shares of the monitor, so
+  scale and rotation do not matter.
+- The timer is in the QML: it goes away also when the conversation has ended. A
+  restart of the service takes it along. 2 to 300 seconds.
+- A drawing is on the next screenshot too. That is how Claude checks that it hit.
+
+The check `voice-drawing` draws on a scaled and a rotated monitor in a hidden sway:
+right place, clicks reach the window below, focus stays, gone on time. Under niri the
+same was tried in a hidden nested niri. On desktopNixos, by simulated voice, Claude
+marked the clock on both monitors.
+
 ## 2026-12-28 — working beside the user
 
 Claude must not take the mouse, the keyboard or the focus. What was looked at:

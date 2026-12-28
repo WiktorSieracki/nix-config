@@ -29,13 +29,13 @@
 
   source = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.fileFilter (file: file.hasExt "py") ./.;
+    fileset = lib.fileset.fileFilter (file: file.hasExt "py" || file.hasExt "qml") ./.;
   };
 
   mkVoice = pkgs:
     pkgs.writeShellApplication {
       name = "voice";
-      runtimeInputs = [pkgs.pipewire pkgs.grim pkgs.wtype];
+      runtimeInputs = [pkgs.pipewire pkgs.grim pkgs.wtype pkgs.quickshell];
       runtimeEnv = {
         PYTHONPATH = "${source}:${piperPath pkgs}";
         PYTHONDONTWRITEBYTECODE = "1";
@@ -172,6 +172,20 @@ in {
         output HEADLESS-1 resolution 1920x1080 position 0 0 scale 1.5
         output HEADLESS-2 resolution 1920x1080 position 1280 100 transform 90
       '';
+    };
+
+    # Draws over a window that keeps the focus and gets the clicks.
+    checks.voice-drawing = inSway pkgs {
+      name = "voice-drawing";
+      outputs = 2;
+      script = "drawing_in_sway.py";
+      config = ''
+        output HEADLESS-1 resolution 1920x1080 position 0 0 scale 1.5
+        output HEADLESS-2 resolution 1920x1080 position 1280 100 transform 90
+      '';
+      tools = [pkgs.grim pkgs.quickshell];
+      # The build sandbox has no graphics card.
+      start = "env QT_QUICK_BACKEND=software";
     };
 
     # Uses a window while the user's mouse and focus stay in another one.
