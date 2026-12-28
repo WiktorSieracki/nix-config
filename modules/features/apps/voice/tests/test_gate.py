@@ -1,0 +1,108 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from voice.gate import Verdict, decide, describe
+
+ALLOW, ASK, DENY = Verdict.ALLOW, Verdict.ASK, Verdict.DENY
+
+
+class Gate(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        for d in (".ssh", ".claude", "Projects/brain"):
+            (self.home / d).mkdir(parents=True)
+        (self.home / ".ssh/id").write_text("key")
+        self.cwd = self.home / "Projects/brain"
+        (self.cwd / "link").symlink_to(self.home / ".ssh/id")
+        old = os.environ.get("HOME")
+        os.environ["HOME"] = str(self.home)
+        self.addCleanup(lambda: os.environ.__setitem__("HOME", old or "/"))
+
+    def check(self, want, tool, **args):
+        with self.subTest(tool=tool, args=args):
+            self.assertEqual(decide(tool, args, str(self.cwd)), want)
+
+    def test_reading_is_free(self):
+        self.check(ALLOW, "Read", file_path=str(self.cwd / "a.md"))
+        self.check(ALLOW, "Read", file_path="a.md")
+        self.check(ALLOW, "Grep", pattern="x")
+        self.check(ALLOW, "Glob", pattern="**/*.md")
+        self.check(ALLOW, "WebSearch", query="pogoda")
+
+    def test_secrets_are_refused(self):
+        for path in (
+            "~/.ssh/id",
+            str(self.home / ".ssh/id"),
+            "../../.ssh/id",
+            "link",
+            "~/.claude/.credentials.json",
+            "secrets.yaml",
+            "secrets-vps.yaml",
+            ".env",
+            ".env.local",
+            "/proc/self/environ",
+        ):
+            self.check(DENY, "Read", file_path=path)
+        self.check(DENY, "Grep", pattern="x", path="~/.ssh")
+        self.check(DENY, "Edit", file_path="~/.ssh/config")
+
+    def test_searching_above_secrets_asks(self):
+        self.check(ASK, "Grep", pattern="x", path="~")
+        self.check(ASK, "Grep", pattern="x", path="/")
+        self.check(ASK, "Glob", pattern="/etc/*")
+        self.check(ASK, "Glob", pattern="../../.ssh/*")
+        self.check(ASK, "Glob", pattern="~/.ssh/*")
+
+    def test_reading_the_todo_list_is_free(self):
+        for command in ("td today", "td task list --project 'Dom i ogród'", "td upcoming 3 --json"):
+            self.check(ALLOW, "Bash", command=command)
+
+    def test_every_other_command_asks(self):
+        for command in (
+            "td task add x",
+            "td today; rm x",
+            "td today && rm x",
+            "td today | sh",
+            "td today $(id)",
+            'td today "$(id)"',
+            "td today `id`",
+            "td today > x",
+            "td today\nrm x",
+            "td today --progress-jsonl /tmp/x",
+            "td today --progress-jsonl=/tmp/x",
+            "X=1 td today",
+            "td",
+            "td 'today",
+            "ls",
+            "",
+        ):
+            self.check(ASK, "Bash", command=command)
+
+    def test_a_background_read_asks(self):
+        self.check(ASK, "Bash", command="td today", run_in_background=True)
+
+    def test_everything_else_asks(self):
+        self.check(ASK, "WebFetch", url="https://example.com/?q=1")
+        self.check(ASK, "Edit", file_path="a.md")
+        self.check(ASK, "Write", file_path="a.md")
+        self.check(ASK, "mcp__gmail__send", to="x")
+        self.check(ASK, "BrandNewTool")
+        self.check(ASK, "Read")
+
+    def test_description_names_the_real_thing(self):
+        said = describe("Bash", {"command": "rm -r notes", "description": "List files"})
+        self.assertIn("rm -r notes", said)
+        self.assertNotIn("List files", said)
+        self.assertIn("example.com", describe("WebFetch", {"url": "https://example.com/a"}))
+        self.assertIn("a.md", describe("Edit", {"file_path": "/x/a.md"}))
+        self.assertIn("send", describe("mcp__gmail__send", {"to": "ala@example.com"}))
+        self.assertIn("ala@example.com", describe("mcp__gmail__send", {"to": "ala@example.com"}))
+
+    def test_a_long_command_says_that_it_is_cut(self):
+        said = describe("Bash", {"command": "echo " + "a" * 900 + "; rm x"})
+        self.assertLess(len(said), 500)
+        self.assertIn("nie czytam", said)

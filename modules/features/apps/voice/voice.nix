@@ -1,0 +1,118 @@
+{lib, ...}: let
+  release = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
+
+  # What the service reads: parakeet/ (speech to text), silero_vad.onnx (is
+  # anybody speaking) and voice.onnx (text to speech). See notes.md before
+  # changing one of them.
+  mkModels = pkgs: let
+    unpacked = name: hash:
+      pkgs.fetchzip {
+        url = "${release}/${name}.tar.bz2";
+        inherit hash;
+      };
+    voice = unpacked "tts-models/vits-piper-pl_PL-meski_wg_glos-medium" "sha256-IDsB/RVu0c6sZomiZlXWiPbFymhEKkPKVe7TRiOMFCo=";
+  in
+    pkgs.linkFarm "voice-models" {
+      parakeet = unpacked "asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8" "sha256-uQ/Udq2GbyYId7Kkbh4bk2uPrFXQq7zoHMxxWs2+bZU=";
+      "silero_vad.onnx" = pkgs.fetchurl {
+        url = "${release}/asr-models/silero_vad.onnx";
+        hash = "sha256-niRJ4Qh0ltjUyrqQfyPgvT942R+lUkebucI6wJy7H9Y=";
+      };
+      "voice.onnx" = "${voice}/pl_PL-meski_wg_glos-medium.onnx";
+      "voice.onnx.json" = "${voice}/pl_PL-meski_wg_glos-medium.onnx.json";
+    };
+
+  mkPython = pkgs: pkgs.python3.withPackages (p: [p.claude-agent-sdk p.numpy p.onnxruntime p.pathvalidate p.sherpa-onnx]);
+  # Piper is packaged as a program only. Its module is taken from there, because
+  # turning it into a library would compile it again.
+  piperPath = pkgs: "${pkgs.piper-tts}/${pkgs.python3.sitePackages}";
+
+  source = lib.fileset.toSource {
+    root = ./.;
+    fileset = lib.fileset.fileFilter (file: file.hasExt "py") ./.;
+  };
+
+  mkVoice = pkgs:
+    pkgs.writeShellApplication {
+      name = "voice";
+      runtimeInputs = [pkgs.pipewire];
+      runtimeEnv = {
+        PYTHONPATH = "${source}:${piperPath pkgs}";
+        PYTHONDONTWRITEBYTECODE = "1";
+        VOICE_MODELS = "${mkModels pkgs}";
+      };
+      text = ''exec ${mkPython pkgs}/bin/python3 -m voice "$@"'';
+    };
+in {
+  flake.menuEntries.voice = {
+    pkgs,
+    lib,
+  }: [
+    {
+      group = "Agent";
+      label = "Turn \"hej Claude\" on or off";
+      command = ''${lib.getExe pkgs.libnotify} "Hej Claude" "$(voice toggle 2>&1)"'';
+    }
+  ];
+
+  flake.modules.homeManager.voice = {pkgs, ...}: {
+    home.packages = [(mkVoice pkgs)];
+
+    systemd.user.services.voice = {
+      Unit = {
+        Description = "Talk to Claude Code with \"hej Claude\"";
+        After = ["pipewire.service" "wireplumber.service"];
+      };
+      Install.WantedBy = ["default.target"];
+      Service = {
+        ExecStart = "${lib.getExe (mkVoice pkgs)} serve";
+        # Claude Code and what it runs come from the user's own profile.
+        Environment = "PATH=/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
+        Restart = "always";
+        RestartSec = 5;
+      };
+    };
+  };
+
+  flake.featureMeta.voice = {
+    requires = ["desktop" "claude-code"];
+    kind = "service";
+    provides = {
+      userBins = ["voice"];
+      userUnits = ["voice.service"];
+    };
+  };
+
+  # feature test: the machine has no microphone, like one whose headset is off.
+  # What is heard and said is covered by the unit tests below.
+  flake.featureTests.voice = {
+    # The models need more than the 1 GiB of a test machine.
+    extraNixosModules = [
+      {
+        virtualisation.memorySize = 3072;
+        virtualisation.cores = 2;
+      }
+    ];
+    testScript = ''
+      def voice(word):
+          return machine.succeed(f"su - tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) voice {word}'").strip()
+
+      machine.wait_until_succeeds("su - tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) voice status'", timeout=120)
+      assert voice("status") == "waiting"
+      assert voice("off") == "off"
+      assert voice("toggle") == "waiting"
+      machine.sleep(5)
+      restarts = machine.succeed("su - tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user show -P NRestarts voice'")
+      assert restarts.strip() == "0", restarts
+    '';
+  };
+
+  # With the real models: a changed model or library that no longer hears "stop"
+  # fails here.
+  perSystem = {pkgs, ...}: {
+    checks.voice-unit = pkgs.runCommand "voice-unit" {nativeBuildInputs = [(mkPython pkgs)];} ''
+      export HOME=$PWD PYTHONPATH=${source}:${piperPath pkgs} VOICE_MODELS=${mkModels pkgs}
+      python3 -m unittest discover -s ${source}/tests -t ${source} -v 2>&1 | tee $out
+    '';
+  };
+}
