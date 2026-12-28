@@ -46,11 +46,11 @@ mintlify site — the site is stale (it still documents a `--auth-token` flag th
   so the listener never faces another interface and no firewall port is opened.
   0.0.33 binds loopback under `--tailscale-serve` even with no `--host`; we pass
   it anyway so the unit states its own contract.
-- The Serve mapping is **torn down when the server stops** (`Tailscale Serve
-  disabled { servePort: 443 }` in the journal), so nothing is left published
-  after `systemctl --user stop t3code`. The upstream doc's claim that the
-  mapping persists until `tailscale serve --https=443 off` describes
-  `t3 pair --tailscale` against a server that was not started with the flag.
+- The Serve mapping is removed when the server stops (`Tailscale Serve disabled`
+  in the journal) **only if the server can tell the route is its own**. During a
+  shutdown it often cannot, logs `Tailscale Serve left on; its root route is not
+  known to be ours`, and tailscaled keeps the mapping across the reboot. That
+  leftover hid #78: the address worked although publishing had failed.
 - HTTPS is not cosmetic: the hosted web app at `https://app.t3.codes` cannot
   connect to a plain `http://100.x.y.z:3773` backend (browsers block an HTTPS
   page from opening an insecure WebSocket). A plain tailnet-IP endpoint only
@@ -62,9 +62,18 @@ mintlify site — the site is stale (it still documents a `--auth-token` flag th
 - The unit deliberately sets no `PATH`. The systemd user manager already
   inherits `/run/current-system/sw/bin`, and `requires = ["tailscale"]` is what
   guarantees the `tailscale` binary is there.
-- `Restart = on-failure` is the ordering fix: `tailscaled` is a *system* unit, so
-  a user unit cannot `After=` it, and `tailscale serve` fails until the tailnet
-  is up.
+- **The server retries Serve by itself, systemd does not (#78).** `tailscaled` is
+  a *system* unit, so a user unit cannot `After=` it and the server usually
+  starts before the tailnet is up. It then logs `Tailscale Serve left off; its
+  current routes could not be read` (or `Failed to configure Tailscale Serve`)
+  and keeps running, so `Restart = on-failure` never fires. Since 0.1.17 it looks
+  again every 30 s and logs `Tailscale Serve repaired`. 0.1.11 never does:
+  measured 2026-12-28 in the same VM, nothing was published 40 s after the
+  tailnet came up. The feature test holds upstream to this. No `repaired` line
+  after a failed start means the mapping from the last boot was still there.
+- Retrying does not help against `permission-denied`: that is a reset operator
+  (`hosts/vps-nixos/notes.md`) or a filesystem path in the serve config
+  (`features/gazeta/notes.md`). The 30 s loop logs nothing when it is refused.
 
 ### Pairing a device
 

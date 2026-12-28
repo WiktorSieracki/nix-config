@@ -19,7 +19,8 @@
       "wake-desktop",
       "syncthing",
       "t3code-server",
-      "todoist-cli"
+      "todoist-cli",
+      "gazeta"
     ]
   }
 }
