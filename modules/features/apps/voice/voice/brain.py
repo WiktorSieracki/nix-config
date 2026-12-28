@@ -23,9 +23,12 @@ from claude_agent_sdk.types import StreamEvent
 from . import draw, screen, windows
 from .conversation import CONFIRM_SECONDS, Ask, Failed, Sentence, TurnDone
 from .gate import Verdict, decide, describe
-from .text import Sentences
+from .text import Paragraphs, Sentences
 
 log = logging.getLogger("voice")
+
+# Comes before what was typed.
+TYPED = "[Typed]"
 
 INSTRUCTIONS = """
 # This is a spoken conversation
@@ -41,6 +44,10 @@ see no screen, so everything they need has to be in your words.
 - The user may cut in while you talk. Their message then starts with a line in
   square brackets naming the sentence you were at; they heard nothing after it.
   Go straight to what they say now.
+- A message that starts with [Typed] was typed, because the user cannot talk or
+  listen now. They read your answer in a small panel and nothing is read aloud. Keep
+  it as short, but write numbers, file paths and links the normal way, still without
+  Markdown. A message without [Typed] is spoken again. It is all one conversation.
 - The conversation goes on since the computer was started, with pauses of hours.
   Refer to what was said earlier. What may have changed since, look up again: the
   time, the to-do list, the screen, files, threads.
@@ -436,11 +443,11 @@ class Session:
                     connected, failed = True, 0
                     await self.choose_model()
                     while True:
-                        number, text = await self.inbox.get()
+                        number, text, typed = await self.inbox.get()
                         self.waiting.clear()
                         if number > self.dropped:
                             self.running = number
-                            await self.turn(text)
+                            await self.turn(text, typed)
             except Exception as error:
                 log.warning("the session failed: %s", type(error).__name__)
                 failed += not connected
@@ -460,9 +467,9 @@ class Session:
             # Connect again only once there is something to ask.
             await self.waiting.wait()
 
-    def send(self, text: str):
+    def send(self, text: str, typed: bool = False):
         self.sent += 1
-        self.inbox.put_nowait((self.sent, text))
+        self.inbox.put_nowait((self.sent, text, typed))
         self.waiting.set()
 
     @property
@@ -473,9 +480,10 @@ class Session:
         if not self.muted:
             self.emit(event)
 
-    async def turn(self, text: str):
-        sentences, failed = Sentences(), None
-        await self.client.query(text)
+    async def turn(self, text: str, typed: bool):
+        sentences, failed = Paragraphs() if typed else Sentences(), None
+        # In front, so that a typed "/clear" is no command of Claude Code either.
+        await self.client.query(f"{TYPED}\n{text}" if typed else text)
         async for message in self.client.receive_response():
             match message:
                 case StreamEvent(parent_tool_use_id=None, event={"type": "content_block_delta", "delta": {"text": part}}):

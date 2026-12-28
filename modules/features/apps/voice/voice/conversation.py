@@ -16,6 +16,8 @@ IDLE_SECONDS = 30
 # switched off may start a piece and never end it.
 SPEECH_SECONDS = 30
 CONFIRM_SECONDS = 15
+# Reading a question and typing the answer takes longer than saying it.
+TYPED_CONFIRM_SECONDS = 120
 # Added to the pause that ends a piece of speech (ears.PAUSE_SECONDS), this
 # gives the 1.2 s of silence that end a question.
 QUESTION_SECONDS = 0.8
@@ -61,6 +63,13 @@ class Speech:
     text: str
     # It began while Claude was talking, so it may be Claude's own voice.
     overlap: bool = False
+
+
+@dataclass(frozen=True)
+class Written:
+    """Typed in the bar. The answer is written there too, and nothing is said."""
+
+    text: str
 
 
 @dataclass(frozen=True)
@@ -114,6 +123,14 @@ class Play:
 
 @dataclass(frozen=True)
 class Send:
+    text: str
+    typed: bool = False
+
+
+@dataclass(frozen=True)
+class Write:
+    """Instead of saying it."""
+
     text: str
 
 
@@ -179,11 +196,30 @@ class Conversation:
     cut: str = ""
     # It hears itself: speakers instead of a headset.
     echoes: bool = False
+    # What waits for its turn, and whether it was typed.
+    pending: deque = field(default_factory=deque)
+    # The turn that runs was typed: its answer makes no sound. Then the state is
+    # `rest` again, so typing neither wakes the assistant nor switches it on.
+    silent: bool = False
+    rest: State = State.LISTENING
+    # The user said the wake phrase meanwhile and waits for a sound.
+    called: bool = False
     out: list = field(default_factory=list)
 
     def handle(self, event) -> list:
         self.out = []
         match event:
+            case Written(text):
+                self._written(text)
+            case Off() if self.silent:
+                self.rest = State.OFF
+                self.pending = deque(item for item in self.pending if item[1])
+            case On() if self.silent and self.rest is State.OFF:
+                self.rest = State.WAITING
+            case Speech() if self.silent and self.rest is not State.LISTENING:
+                self._called(event)
+            case SpeechStarted() if self.silent and self.rest is not State.LISTENING:
+                pass
             case Off():
                 if self.state is not State.OFF:
                     self._close()
@@ -218,7 +254,78 @@ class Conversation:
             case Failed(text):
                 self.turn_done = True
                 self._queue(Sentence(text))
+        if self.pending and self.turn_done and not (
+            self.talking or self.asked or self.held or self.queue or self.question
+        ):
+            self._send_pending()
         return self.out
+
+    # --- typing
+
+    def _written(self, text: str):
+        kind = parse(text).kind
+        if self.asked:
+            if self.talking:
+                self.talking = False
+                self.out.append(Hush())
+            self._answer(kind is Kind.YES)
+        elif kind is Kind.STOP:
+            self._stop_typed()
+        else:
+            self.pending.append((text, True))
+
+    def _stop_typed(self):
+        """The only way to stop it while the microphone is off."""
+        self.pending.clear()
+        if self.turn_done and not self.talking and not self.held:
+            return
+        silent = self.silent
+        self._drop()
+        self._cancel("confirm", "cut", "still")
+        if not self.turn_done:
+            self.out.append(Interrupt())
+        self.turn_done = True
+        if not silent:
+            self.rest = State.LISTENING
+        self._settle()
+
+    def _send_pending(self):
+        text, typed = self.pending.popleft()
+        if self.state in (State.WAITING, State.OFF):
+            self.rest, self.called = self.state, False
+            self.out.append(Open(False))
+            self.said = []
+            self.echoes = False
+        elif not self.silent:
+            self.rest = State.LISTENING
+        self._cancel("idle", "question", "still")
+        self.turn_done = False
+        self.silent = typed
+        self.out.append(Send(text, typed))
+        if typed:
+            self.state = State.THINKING
+        else:
+            self._think()
+
+    def _called(self, speech: Speech):
+        """The wake phrase, while the answer to something typed is on its way."""
+        heard = parse(speech.text)
+        if self.rest is State.WAITING and heard.kind is Kind.WAKE:
+            self.rest, self.called = State.LISTENING, True
+            self.out.append(Play("thinking"))
+            if heard.rest:
+                self.pending.append((heard.rest, False))
+
+    def _settle(self):
+        """After a typed turn: back to how it was."""
+        self.silent = False
+        if self.rest is State.LISTENING:
+            self._listen(sound=self.called)
+            self.called = False
+        else:
+            self._cancel(*TIMERS)
+            self.out.append(Close())
+            self.state = self.rest
 
     # --- hearing
 
@@ -338,7 +445,7 @@ class Conversation:
             self.talking = False
             self.out.append(Hush())
             self._start("cut", SPEECH_SECONDS)
-        elif name == "still" and self.state is State.THINKING:
+        elif name == "still" and self.state is State.THINKING and not self.silent:
             self.out.append(Play("thinking"))
             self._think()
 
@@ -356,6 +463,12 @@ class Conversation:
             item = self.queue.popleft()
             if isinstance(item, Ask):
                 self.asked = item
+            if self.silent:
+                self.out.append(Write(item.text))
+                if self.asked:
+                    self.state = State.CONFIRMING
+                    return self._start("confirm", TYPED_CONFIRM_SECONDS)
+                return self._next()
             self._cancel("still", "idle", "question")
             self.state = State.SPEAKING
             self.talking = True
@@ -363,7 +476,12 @@ class Conversation:
             self.said = [*self.said[-1:], item.text]
             self.out.append(Say(item.text))
         elif self.turn_done and self.state is not State.LISTENING:
-            self._listen()
+            if self.pending:
+                self._send_pending()
+            elif self.silent:
+                self._settle()
+            else:
+                self._listen()
         elif self.state is State.SPEAKING:
             self._think()
 
@@ -381,7 +499,8 @@ class Conversation:
     def _answer(self, allowed: bool):
         self._cancel("confirm")
         self.out.append(Answer(self.asked.id, allowed))
-        self.out.append(Play("thinking"))
+        if not self.silent:
+            self.out.append(Play("thinking"))
         self.asked = None
         self._think()
         self._next()
@@ -397,15 +516,17 @@ class Conversation:
         self.state = State.LISTENING
         self._start("idle", IDLE_SECONDS)
 
-    def _listen(self):
+    def _listen(self, sound: bool = True):
         self._cancel("still")
         self.state = State.LISTENING
-        self.out.append(Play("listening"))
+        if sound:
+            self.out.append(Play("listening"))
         self._start("idle", IDLE_SECONDS)
 
     def _think(self):
         self.state = State.THINKING
-        self._start("still", STILL_SECONDS)
+        if not self.silent:
+            self._start("still", STILL_SECONDS)
 
     def _drop(self):
         """Forget everything unsaid; whatever still waits for a yes gets a no."""
@@ -413,6 +534,7 @@ class Conversation:
         waiting += [item for item in self.queue if isinstance(item, Ask)]
         self.out += [Answer(ask.id, False) for ask in waiting]
         self.asked = self.held = None
+        self.silent = self.called = False
         self.cut = ""
         self.queue.clear()
         self.question = []

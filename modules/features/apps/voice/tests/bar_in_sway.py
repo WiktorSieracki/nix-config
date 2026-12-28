@@ -18,7 +18,7 @@ import numpy as np
 
 from tests.test_service import FakeEars, FakeMicrophone, FakeMouth, FakeSession, FakeSpeaker
 from voice import draw, screen
-from voice.conversation import Sentence, TurnDone
+from voice.conversation import Off, On, Sentence, TurnDone
 from voice.history import History
 from voice.pointer import Pointer
 from voice.screen import Monitor
@@ -157,19 +157,57 @@ async def main():
         folded = picture(monitor, "7-panel-folded")
         panel = difference(before, folded, bar=False)
         assert panel, "no panel"
-        # The newest entry, which is long, is at the bottom.
-        newest = (panel[0] + panel[2]) / 2, panel[3] - 40
+        # The newest entry, which is long, is at the bottom, above the field.
+        newest = (panel[0] + panel[2]) / 2, panel[3] - 90
         mouse.click(monitor, *newest)
         await until(open=[14])
         unfolded = picture(monitor, "8-panel-unfolded")
         assert difference(folded, unfolded, bar=False), "nothing unfolded"
         mouse.click(monitor, *newest)
         await until(open=[])
-        assert not difference(folded, picture(monitor), bar=False), "it did not fold back"
+        again = picture(monitor)
+        # Without the field, where the cursor blinks.
+        folded[panel[3] - 60 :] = again[panel[3] - 60 :] = 0
+        assert not difference(folded, again, bar=False), "it did not fold back"
         mouse.click(monitor, *state)
         await asyncio.sleep(1.5)
         assert not difference(before, picture(monitor), bar=False), "the panel did not close"
         print(monitor.name, "is right")
+
+    # --- typing, with the microphone off; nothing is clicked but the icon
+    monitor, before = MONITORS[0], idle[0]
+    spoken = list(service.mouth.said)
+    service.handle(Off())
+    service.microphone.switch(False)
+    await until(look="off")
+    mouse.click(monitor, *state)
+    await asyncio.sleep(1.5)
+    await screen.write("Zapamiętaj słowo: żółw")
+    await asyncio.sleep(0.5)
+    picture(monitor, "9-typed")
+    assert not sessions[1:], "sent before Enter"
+    await screen.press("enter")
+    await until(look="thinking", entries=15)
+    assert sessions[1].inbox.get_nowait() == "Zapamiętaj słowo: żółw" and sessions[1].typed
+    sessions[1].emit(Sentence("Zapamiętałem: żółw."))
+    sessions[1].emit(TurnDone())
+    await until(look="off", entries=16)
+    picture(monitor, "10-answered")
+    assert service.mouth.said == spoken and not service.speaker.playing.is_set(), "it was read aloud"
+    # A draft outlives the panel.
+    await screen.write("szkic")
+    for _ in range(2):
+        mouse.click(monitor, *state)
+        await asyncio.sleep(1.5)
+    await screen.press("enter")
+    await until(entries=17)
+    assert sessions[2].inbox.get_nowait() == "szkic"
+    sessions[2].emit(TurnDone())
+    mouse.click(monitor, *state)
+    await asyncio.sleep(1.5)
+    assert not difference(before, picture(monitor), bar=False), "the panel did not close"
+    service.handle(On())
+    service.microphone.switch(True)
 
     # --- the service goes and comes back
     running.cancel()
@@ -177,7 +215,7 @@ async def main():
         writer.close()
     await until(look="gone")
     again = asyncio.create_task(service.run(RUNTIME / "voice.sock"))
-    await until(look="waiting", entries=14)
+    await until(look="waiting", entries=17)
     again.cancel()
     print("the bar is right")
 

@@ -4,7 +4,8 @@ import qs.Commons
 import qs.Widgets
 
 // What was said, newest at the bottom. Long entries are cut to three lines; a
-// click shows all of one, another click folds it again.
+// click shows all of one, another click folds it again. Below, a field to type
+// instead of talking.
 Item {
   id: root
 
@@ -20,7 +21,19 @@ Item {
   // Whether the newest entry is in view, so that a new one may scroll there.
   property bool following: true
 
-  Component.onCompleted: main?.foldAll()
+  Component.onCompleted: {
+    main?.foldAll();
+    field.text = main?.draft ?? "";
+    Qt.callLater(field.inputItem.forceActiveFocus);
+  }
+
+  function send() {
+    if (!main?.write(field.text))
+      return;
+    field.text = "";
+    following = true;
+    Qt.callLater(list.positionViewAtEnd);
+  }
 
   function when(seconds) {
     var date = new Date(seconds * 1000);
@@ -63,7 +76,7 @@ Item {
 
       NText {
         visible: list.count === 0
-        text: "Nothing was said yet. Say “Hej Claude”."
+        text: "Nothing was said yet. Say “Hej Claude” or type below."
         color: Color.mOnSurfaceVariant
         wrapMode: Text.Wrap
         Layout.fillWidth: true
@@ -167,6 +180,31 @@ Item {
               Qt.callLater(list.positionViewAtIndex, entry.index, ListView.Contain);
             }
           }
+        }
+      }
+
+      RowLayout {
+        spacing: Style.marginS
+
+        NTextInput {
+          id: field
+
+          Layout.fillWidth: true
+          placeholderText: root.main?.running ? "Write to Claude" : "The voice service is not running"
+          inputItem.maximumLength: 10000
+          onTextChanged: if (root.main)
+                           root.main.draft = text
+          Keys.onReturnPressed: root.send()
+          Keys.onEnterPressed: root.send()
+        }
+
+        NIconButton {
+          icon: "send"
+          tooltipText: "Send (Enter)"
+          enabled: (root.main?.running ?? false) && field.text.trim() !== ""
+          baseSize: Style.baseWidgetSize * 1.1
+          customRadius: Style.iRadiusS
+          onClicked: root.send()
         }
       }
     }

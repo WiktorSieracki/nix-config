@@ -100,6 +100,19 @@ tool result, and Claude then asks to read a file; the plain list fits.
 - `voice-bar` finds the widgets by comparing pictures. Look only at the right end
   of the bar: the workspace pill changes its colour with the mouse.
 
+## 2026-12-28 — typing in the panel
+
+- The panel sends `write "<JSON string>"` on its `watch` connection. In
+  `conversation.py` this is a turn of its own kind (`silent`): same session, no
+  sound, and afterwards the state from before (`rest`): waiting, off or listening.
+  Typing never wakes the assistant and never switches the microphone on.
+- Something typed while a question is heard, answered or read waits for its turn.
+  Typed "stop" stops what runs; with the microphone off there is no other way.
+- Claude sees `[Typed]` in front of the message. Such an answer keeps its lines,
+  paths and links, which are cut out of a spoken one.
+- With the assistant at rest each typed message connects anew to the last session.
+- Pictures of the open panel differ by the cursor that blinks in the field.
+
 ## 2026-12-28 — drawing on the screen
 
 `draw` shows a box, circle, arrow, underline, freehand line or label on top of the

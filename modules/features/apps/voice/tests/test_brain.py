@@ -104,6 +104,13 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         await self.say()
         self.assertEqual(self.events, [Sentence("Cześć."), Sentence("Co słychać?"), TurnDone()])
 
+    async def test_an_answer_to_something_typed_is_left_as_it_is(self):
+        self.start([delta("Plik: /tmp/a_b. Raz.\n\nhttps://x.pl/"), delta("a?b"), result()])
+        self.session.send("/clear", typed=True)
+        await asyncio.sleep(0.02)
+        self.assertEqual(FakeClient.last.asked, ["[Typed]\n/clear"])
+        self.assertEqual(self.events, [Sentence("Plik: /tmp/a_b. Raz."), Sentence("https://x.pl/a?b"), TurnDone()])
+
     async def test_block_end_flushes_and_session_is_remembered(self):
         stop = StreamEvent(uuid="u", session_id="s", event={"type": "content_block_stop"})
         self.start([delta("Cześć"), stop, result()])

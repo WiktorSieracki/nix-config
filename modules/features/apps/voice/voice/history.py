@@ -28,14 +28,17 @@ class History:
         number = self.entries[-1]["id"] + 1 if self.entries else 1
         self.entries.append({"id": number, "time": int(time.time()), "who": who, "text": text})
         del self.entries[:-MOST]
-        return self._kept()
+        self._keep()
+        return self.entries[-1]
 
-    def more(self, text: str) -> dict:
-        """Another sentence of the last entry."""
-        self.entries[-1]["text"] += f" {text}"
-        return self._kept()
+    def more(self, number: int, text: str) -> dict:
+        """Goes on with an entry, which need not be the last: the user may type meanwhile."""
+        entry = next(e for e in reversed(self.entries) if e["id"] == number)
+        entry["text"] += text
+        self._keep()
+        return entry
 
-    def _kept(self) -> dict:
+    def _keep(self):
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             new = self.path.with_suffix(".new")
@@ -45,4 +48,3 @@ class History:
             new.replace(self.path)
         except OSError as error:
             log.warning("the history was not saved: %s", type(error).__name__)
-        return self.entries[-1]

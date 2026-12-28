@@ -30,9 +30,9 @@ class Service:
         self.speaker = speaker or Speaker()
         self.conversation = c.Conversation()
         self.history = history
-        # Claude's answer that is being written down, and the last sentence of it
+        # The entry of Claude's answer that is being written down, and its last sentence
         # if that was silenced: it may be said again.
-        self.answering = False
+        self.answering: int | None = None
         self.silenced = None
         self.said = None
         # The bars that show all this, one per noctalia.
@@ -51,7 +51,7 @@ class Service:
     # --- events in
 
     def handle(self, event):
-        if isinstance(event, (c.Sentence, c.Ask, c.Failed)):
+        if isinstance(event, (c.Sentence, c.Ask, c.Failed)) and not self.conversation.silent:
             self.make(event.text)
         before = self.conversation.state
         actions = self.conversation.handle(event)
@@ -97,6 +97,8 @@ class Service:
                 self.saying = object()
                 self.sounds.put_nowait((self.make(text), self.saying))
                 self.made.pop(text)
+            case c.Write(text):
+                self.write_down(text, "\n")
             case c.Hush():
                 self.hush()
             case c.StartTimer(name, seconds):
@@ -108,12 +110,13 @@ class Service:
                 self.cancel(name)
             case c.Open(resume):
                 self.session = self.new_session(self.emitter(), resume)
-            case c.Send(text):
-                self.session.send(text)
-                if text.startswith(c.CUT_IN):
+            case c.Send(text, typed):
+                self.session.send(text, typed)
+                if text.startswith(c.CUT_IN) and not typed:
                     text = text.partition("]\n")[2]
-                self.tell(entry=self.history.add("you", text))
-                self.answering = False
+                if not typed:  # That is there since Enter.
+                    self.tell(entry=self.history.add("you", text))
+                self.answering = None
             case c.Interrupt():
                 self.spawn(self.session.interrupt())
             case c.Answer(key, allowed):
@@ -123,16 +126,27 @@ class Service:
                 if self.session:
                     self.spawn(self.session.close())
                 self.session = None
-                self.answering = False
+                self.answering = None
                 self.made.clear()
 
-    def write_down(self, text: str):
-        """What is said aloud, one entry per answer."""
+    def write_down(self, text: str, between: str = " "):
+        """What Claude says or writes, one entry per answer."""
         again = self.answering and self.silenced == text
         self.said, self.silenced = text, None
-        if not again:
-            self.tell(entry=self.history.more(text) if self.answering else self.history.add("claude", text))
-        self.answering = True
+        if again:
+            return
+        if self.answering:
+            entry = self.history.more(self.answering, between + text)
+        else:
+            entry = self.history.add("claude", text)
+        self.answering = entry["id"]
+        self.tell(entry=entry)
+
+    def typed(self, text: str):
+        """From the bar. It is in the history at once, also when it has to wait."""
+        if text := text.strip():
+            self.tell(entry=self.history.add("you", text))
+            self.handle(c.Written(text))
 
     def emitter(self):
         """Events of a session that was closed since are dropped."""
@@ -222,7 +236,7 @@ class Service:
         writer.write(json.dumps(news, ensure_ascii=False).encode() + b"\n")
 
     async def watch(self, reader, writer):
-        """`watch` stays connected. It may say `erase`."""
+        """`watch` stays connected. It may say `erase`, or `write` and a JSON string."""
         self.watchers.add(writer)
         try:
             self.write(
@@ -234,8 +248,11 @@ class Service:
                 },
             )
             async for line in reader:
-                if line.strip() == b"erase":
+                word, _, rest = line.partition(b" ")
+                if word.strip() == b"erase":
                     await draw.erase()
+                elif word == b"write":
+                    self.typed(str(json.loads(rest)))
         except (OSError, ValueError):
             pass  # The bar went away.
         finally:

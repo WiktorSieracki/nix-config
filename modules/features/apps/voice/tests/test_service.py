@@ -10,7 +10,7 @@ import numpy as np
 
 from voice import draw
 from voice.audio import FRAME, SOUND_RATE, Microphone, Speaker
-from voice.conversation import CUT_IN, Send, Sentence, State, TurnDone
+from voice.conversation import CUT_IN, Off, Send, Sentence, State, TurnDone
 from voice.ears import Piece
 from voice.history import MOST, History
 from voice.service import Service
@@ -79,7 +79,8 @@ class FakeSession:
         self.inbox = asyncio.Queue()
         self.closed = self.stopped = False
 
-    def send(self, text):
+    def send(self, text, typed=False):
+        self.typed = typed
         self.inbox.put_nowait(text)
 
     async def interrupt(self):
@@ -171,9 +172,56 @@ class Whole(unittest.IsolatedAsyncioTestCase):
             writer.write(b"erase\n")
             await asyncio.sleep(0.05)
             erase.assert_awaited_once_with()
+        writer.write('write "ż\\"ó\\nł"\n'.encode())
+        entry = (await news())["entry"]
+        self.assertEqual((entry["who"], entry["text"]), ("you", 'ż"ó\nł'))
         writer.close()
         await asyncio.sleep(0.05)
         self.assertEqual(self.s.watchers, set())
+
+    async def test_typed_with_the_microphone_off(self):
+        await self.hear("Hej Claude")
+        self.s.handle(Off())
+        first = self.sessions[-1]
+        self.s.typed("  zapamiętaj: 7 ")
+        session = self.sessions[-1]
+        self.assertIsNot(session, first)
+        self.assertEqual((session.inbox.get_nowait(), session.typed), ("zapamiętaj: 7", True))
+        self.state(State.THINKING)
+        session.emit(Sentence("Dobrze."))
+        session.emit(Sentence("Plik: /tmp/a_b"))
+        session.emit(TurnDone())
+        await asyncio.sleep(0.05)
+        self.state(State.OFF)
+        self.assertTrue(session.closed)
+        self.assertEqual(self.s.mouth.said, [])
+        self.assertEqual(
+            [(e["who"], e["text"]) for e in self.s.history.entries],
+            [("you", "zapamiętaj: 7"), ("claude", "Dobrze.\nPlik: /tmp/a_b")],
+        )
+
+    async def test_typed_while_claude_talks_waits_and_mixes_nothing_up(self):
+        await self.hear("Hej Claude, opowiedz coś.")
+        await asyncio.sleep(0.9)
+        session = self.sessions[0]
+        session.emit(Sentence("Raz."))
+        await asyncio.wait_for(self.s.speaker.playing.wait(), 1)
+        self.s.typed("a potem to")
+        self.assertEqual(session.inbox.qsize(), 1)
+        session.emit(Sentence("Dwa."))
+        session.emit(TurnDone())
+        for _ in range(2):
+            await asyncio.wait_for(self.s.speaker.playing.wait(), 1)
+            self.s.speaker.over.set()
+            await asyncio.sleep(0.05)
+        self.assertEqual(session.inbox.qsize(), 2)
+        session.emit(Sentence("Cicho."))
+        session.emit(TurnDone())
+        self.state(State.LISTENING)
+        self.assertEqual(self.s.mouth.said, ["Raz.", "Dwa."])
+        self.assertEqual(
+            [e["text"] for e in self.s.history.entries], ["opowiedz coś.", "Raz. Dwa.", "a potem to", "Cicho."]
+        )
 
     async def test_the_history_holds_what_was_said_and_not_twice(self):
         await self.hear("Hej Claude, opowiedz coś.")

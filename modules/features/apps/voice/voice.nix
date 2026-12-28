@@ -74,7 +74,7 @@
       mkdir -m 700 $XDG_RUNTIME_DIR
       ${prepare}
       WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=${toString outputs} WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
-        timeout 90 ${start} sway -c $config > sway.log 2>&1 || true
+        timeout 120 ${start} sway -c $config > sway.log 2>&1 || true
       cat /build/result || cat sway.log
       mkdir $out
       cp $XDG_RUNTIME_DIR/pictures/* $out/ 2> /dev/null || true

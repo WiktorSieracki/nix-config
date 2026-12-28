@@ -19,6 +19,8 @@ Item {
 
   property bool running: false
   property var socket: null
+  // What was typed and not sent, so that a click outside the panel loses nothing.
+  property string draft: ""
   readonly property string look: running ? mode : "gone"
   readonly property bool active: ["listening", "thinking", "speaking", "confirming"].includes(look)
   readonly property var labels: ({
@@ -90,6 +92,15 @@ Item {
       return;
     socket.write("erase\n");
     socket.flush();
+  }
+
+  // Into the same conversation; the answer comes back as text.
+  function write(text) {
+    if (!running || !text.trim())
+      return false;
+    socket.write("write " + JSON.stringify(text) + "\n");
+    socket.flush();
+    return true;
   }
 
   Component {
