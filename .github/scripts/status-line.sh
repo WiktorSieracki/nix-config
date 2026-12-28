@@ -11,7 +11,7 @@ if [ "${#failed[@]}" = 0 ]; then
 fi
 more=""
 if [ "${#failed[@]}" -gt 1 ]; then more=" (+$((${#failed[@]} - 1)) more)"; fi
-# shellcheck disable=SC2016 # Markdown backticks
 first=$(printf '%s\n' "${failed[@]}" | grep -m1 '^- \*\*host ' || echo "${failed[0]}")
+# shellcheck disable=SC2016 # Markdown backticks
 line=$(sed -E 's/^- \*\*(.*)\*\*: `(.*)`$/\1: \2/' <<<"$first")
 echo "${line:0:$((140 - ${#more}))}$more"
