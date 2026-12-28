@@ -50,6 +50,15 @@ From an independent review. Each has a test, so read it before loosening a rule:
   below has a secret name. `Read` is free only under `~/Projects` and this repo.
 - `Grep` and `Glob` exist only when they are named in `tools`.
 
+## 2026-12-28 — threads in T3 Code
+
+Looking at threads is free; starting one or writing to one asks, and the question
+is made from the command itself ("uruchomić wątek w projekcie nix-config: …").
+**A thread runs without the spoken gate**, so one "tak" covers all it does; that
+is why its task is read aloud up to 600 characters. Any form of the command the
+gate does not know is read as it is. `t3 thread list --json` is too long for one
+tool result, and Claude then asks to read a file; the plain list fits.
+
 ## 2026-12-28 — pinning
 
 - `sherpa-onnx` needs its own export of Parakeet. The files of old Handy fail

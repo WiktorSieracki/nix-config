@@ -6,9 +6,9 @@ from typing import NamedTuple
 
 # Parakeet's spellings of each word, measured on real speech (see notes.md).
 # To teach it another pronunciation, add a word here and a case to the test.
-GREETING = {"hej", "hey", "hei", "ej", "gej"}
+GREETING = {"hej", "hey", "hei", "ej", "gej", "kej"}
 # claude, claud, cloud, klod, klot, clot, kloc, …; never "klaudia" or "kod".
-CLAUDE = re.compile(r"[ck]l(a|o|au|ou|aw)[dtc]e?|[ck]lauda|kloda|klavde")
+CLAUDE = re.compile(r"[ck]l(a|o|au|ou|aw)[dtc]e?|[ck]laud[aę]|kloda|klavde")
 YES = {"tak", "tac", "tack", "tuck"}
 STOP = {"stop", "stój", "przestań", "cicho"}
 CLOSE = {

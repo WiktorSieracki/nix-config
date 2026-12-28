@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from voice.gate import Verdict, decide, describe
 
@@ -105,6 +106,31 @@ class Gate(unittest.TestCase):
         ):
             self.check(ASK, "Bash", command=command)
 
+    def test_looking_at_threads_is_free(self):
+        for command in (
+            "t3 thread list --project ~/Projects/tracker --json",
+            "t3 thread show abc-1 --messages 2",
+            "t3 thread show mcp:launch:9ef --messages=2 --json",
+        ):
+            self.check(ALLOW, "Bash", command=command)
+        for command in (
+            "t3 thread start ~/Projects/tracker 'x'",
+            "t3 thread send abc 'x'",
+            "t3 thread configure abc --model x",
+            "t3 thread list --base-dir /tmp/x",
+            "t3 thread show abc --wizard",
+            "t3 thread",
+            "t3 pair",
+            "t3 thread list; t3 pair",
+            "t3 thread show 'a' $(id)",
+        ):
+            self.check(ASK, "Bash", command=command)
+
+    def test_quotes_hide_nothing(self):
+        self.check(ALLOW, "Bash", command="td task list --search 'co? gdzie; kiedy!'")
+        for command in ("""td today 'a'; rm x 'b'""", 'td today "$(id)"', 'td today "a\\"; rm x"', "td today 'a"):
+            self.check(ASK, "Bash", command=command)
+
     def test_a_background_read_asks(self):
         self.check(ASK, "Bash", command="td today", run_in_background=True)
 
@@ -131,6 +157,37 @@ class Gate(unittest.TestCase):
         self.assertIn("moje notatki", describe("WebFetch", {"url": "https://a.b/x?d=moje%20notatki"}))
         self.assertIn("nowy tekst", describe("Edit", {"file_path": "/x/a.md", "new_string": "nowy tekst"}))
         self.assertIn("nowy tekst", describe("Write", {"file_path": "/x/a.md", "content": "nowy tekst"}))
+
+    def test_starting_a_thread_in_plain_words(self):
+        start = "t3 thread start ~/.config/nix-config "
+        said = describe("Bash", {"command": start + "'Sprawdź, czy CI jest zielone.' --json"})
+        self.assertEqual(said, "Chcę uruchomić wątek w projekcie nix-config: Sprawdź, czy CI jest zielone. Zgadzasz się?")
+        said = describe("Bash", {"command": start + "--worktree origin/main --model opus 'Popraw test'"})
+        self.assertIn("nix-config w osobnej kopii na modelu opus: Popraw test", said)
+
+    def test_writing_to_a_thread_names_its_title(self):
+        with mock.patch("voice.gate._thread_title", return_value="Czytnik linii"):
+            said = describe("Bash", {"command": "t3 thread send abc 'Zrób to'"})
+        self.assertEqual(said, "Chcę napisać do wątku „Czytnik linii”: Zrób to. Zgadzasz się?")
+
+    def test_an_unusual_thread_command_is_read_as_it_is(self):
+        with mock.patch("voice.gate._thread_title", return_value=None):
+            for command in (
+                "t3 thread start ~/Projects/x 'a'; rm y",
+                "t3 thread start ~/Projects/x 'a' --base-dir /tmp/z",
+                "t3 thread start ~/Projects/x -",
+                "t3 thread start 1234 'a'",
+                "t3 thread send abc 'a'",
+                't3 thread start ~/Projects/x "$(cat y)"',
+            ):
+                self.assertIn("uruchomić polecenie: t3 thread", describe("Bash", {"command": command}))
+
+    def test_the_task_of_a_thread_is_read_whole(self):
+        task = "Popraw testy. " * 30
+        said = describe("Bash", {"command": f"t3 thread start ~/Projects/x '{task}'"})
+        self.assertIn(task.strip(), said)
+        said = describe("Bash", {"command": f"t3 thread start ~/Projects/x '{task * 3}'"})
+        self.assertIn("nie czytam", said)
 
     def test_a_long_command_says_that_it_is_cut(self):
         said = describe("Bash", {"command": "echo " + "a" * 900 + "; rm x"})

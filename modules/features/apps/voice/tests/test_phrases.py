@@ -26,6 +26,7 @@ CASES = [
     ("Hei Clauda", Kind.WAKE, ""),
     ("Hej Clot, wróć do poprzedniej.", Kind.WAKE, "wróć do poprzedniej."),
     ("Hej Kloc", Kind.WAKE, ""),
+    ("Kej Klaudę.", Kind.WAKE, ""),
     ("Hej, klucze zostały", Kind.OTHER, "Hej, klucze zostały"),
     ("To wszystko, dzięki", Kind.CLOSE, ""),
     ("To wszystko trzeba zmienić", Kind.OTHER, "To wszystko trzeba zmienić"),
