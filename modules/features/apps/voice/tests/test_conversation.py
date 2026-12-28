@@ -129,11 +129,96 @@ class Talk(unittest.TestCase):
         self.assertEqual(self.do(Speech("Dzięki, to wszystko")), [Hush(), Play("off"), Close()])
         self.state(State.WAITING)
 
-    def test_other_speech_is_ignored_while_it_talks(self):
+    def test_other_speech_is_ignored_while_it_thinks(self):
         self.ask_question()
         self.assertEqual(self.do(Speech("coś tam")), [])
-        self.do(Sentence("Jeden."))
-        self.assertEqual(self.do(Speech("tak", overlap=True)), [])
+
+    # cutting in
+
+    def talking(self):
+        self.ask_question()
+        self.do(Sentence("Masz dziś trzy rzeczy na liście."), Sentence("Pierwsza to trening."))
+
+    def test_cutting_in(self):
+        self.talking()
+        self.assertEqual(self.c.handle(SpeechStarted()), [StartTimer("cut", 0.7)])
+        self.assertEqual(self.do(Timeout("cut")), [Hush()])
+        # Still talking: nothing more is said over the user.
+        self.assertEqual(self.do(Spoken(), Sentence("Druga to zakupy.")), [])
+        self.assertEqual(self.do(Speech("czekaj, a co jutro?", overlap=True)), [Interrupt()])
+        self.state(State.LISTENING)
+        self.do(SpeechStarted(), Speech("tylko rano"))
+        self.assertEqual(
+            self.do(Timeout("question"))[-1],
+            Send("[I cut in while you were saying: Masz dziś trzy rzeczy na liście.]\nczekaj, a co jutro? tylko rano"),
+        )
+        self.do(Sentence("Jutro nic."), TurnDone(), Spoken(), Speech("super, dzięki za to"))
+        self.assertEqual(self.do(Timeout("question"))[-1], Send("super, dzięki za to"))
+
+    def test_cutting_in_with_a_word_or_two(self):
+        self.talking()
+        self.assertEqual(self.do(SpeechStarted(), Speech("a jutro?", overlap=True)), [Hush(), Interrupt()])
+        self.state(State.LISTENING)
+
+    def test_cutting_in_after_the_whole_answer_is_there(self):
+        self.talking()
+        self.assertEqual(self.do(TurnDone(), Speech("a co jutro?", overlap=True)), [Hush()])
+        self.state(State.LISTENING)
+
+    def test_cutting_in_between_two_sentences(self):
+        self.ask_question()
+        self.do(Sentence("Sprawdzam."), SpeechStarted(), Spoken())
+        self.state(State.THINKING)
+        self.assertEqual(self.do(Speech("nie to, kalendarz", overlap=True)), [Interrupt()])
+        self.state(State.LISTENING)
+
+    def test_a_nod_or_a_cough_does_not_cut_in(self):
+        for text in ("mhm", "Tak, tak.", "no dobra", "Yeah.", "", "Uh-huh.", "Uh oh.", "Mm-hmm.", "MKM.", "Ага.", "Эх.", "Aha"):
+            with self.subTest(text):
+                self.c = Conversation()
+                self.talking()
+                self.assertEqual(self.do(SpeechStarted(), Speech(text, overlap=True)), [])
+                self.assertIn(CancelTimer("cut"), self.c.handle(Speech(text, overlap=True)))
+
+    def test_short_words_that_do_cut_in(self):
+        for text in ("Nie.", "Czekaj.", "Dalej.", "A jutro?", "Czemu?", "Kto to?", "Głośniej."):
+            with self.subTest(text):
+                self.c = Conversation()
+                self.talking()
+                self.assertIn(Interrupt(), self.do(SpeechStarted(), Speech(text, overlap=True)))
+
+    def test_a_long_noise_only_repeats_the_sentence(self):
+        self.talking()
+        self.do(SpeechStarted(), Timeout("cut"))
+        self.assertEqual(self.do(Speech("", overlap=True)), [Say("Masz dziś trzy rzeczy na liście.")])
+        self.assertEqual(self.do(Spoken()), [Say("Pierwsza to trening.")])
+        # And one that never ends does not leave it silent.
+        self.do(SpeechStarted(), Timeout("cut"))
+        self.assertEqual(self.do(Timeout("cut")), [Say("Pierwsza to trening.")])
+
+    def test_on_speakers_it_does_not_cut_itself_off(self):
+        self.talking()
+        self.do(SpeechStarted(), Timeout("cut"))
+        self.assertEqual(self.do(Speech("dziś trzy rzeczy na", overlap=True)), [Say("Masz dziś trzy rzeczy na liście.")])
+        self.assertEqual(self.c.handle(SpeechStarted()), [])
+        self.assertEqual(self.do(Speech("czekaj, a co jutro?", overlap=True)), [Hush(), Interrupt()])
+
+    def test_stop_and_goodbye_after_it_fell_silent(self):
+        self.talking()
+        self.do(SpeechStarted(), Timeout("cut"))
+        self.assertEqual(self.do(Speech("stop", overlap=True)), [Interrupt(), Play("listening")])
+        self.c = Conversation()
+        self.talking()
+        self.do(SpeechStarted(), Timeout("cut"))
+        self.assertEqual(self.do(Speech("Dzięki, to wszystko", overlap=True)), [Play("off"), Close()])
+
+    def test_a_question_about_consent_is_not_cut(self):
+        self.ask_question()
+        self.do(Ask("1", "Mogę?"))
+        self.assertEqual(self.c.handle(SpeechStarted()), [])
+        self.assertEqual(self.do(Timeout("cut"), Speech("czekaj, co to jest?", overlap=True)), [])
+        self.do(Spoken())
+        self.state(State.CONFIRMING)
 
     # confirming
 

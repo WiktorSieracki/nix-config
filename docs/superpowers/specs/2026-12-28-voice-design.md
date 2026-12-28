@@ -45,7 +45,7 @@ another room while he wears the headset, so nothing may need the screen.
 | waiting | the wake phrase only | heard → sound "listening" |
 | listening | a question; it ends after about 1.2 s of silence | question → sound "thinking"; closing phrase or 30 s of silence → sound "off", waiting |
 | thinking | "stop", closing phrase | first sentence is ready → speaking |
-| speaking | "stop", closing phrase | done or "stop" → listening |
+| speaking | "stop", closing phrase, the user cutting in | done, "stop" or cut in → listening |
 | confirming | "tak"; anything else, or 15 s of silence, means no | → thinking |
 
 - "Hej Claude, co mam dziś na liście?" in one breath works: the rest of the

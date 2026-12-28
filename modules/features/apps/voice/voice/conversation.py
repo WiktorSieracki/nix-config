@@ -23,6 +23,18 @@ QUESTION_SECONDS = 0.8
 STILL_SECONDS = 8
 
 
+# Speech this long while Claude talks makes it fall silent. The detector holds on
+# for ears.PAUSE_SECONDS after a sound, so a cough stays below this.
+CUT_SECONDS = 0.7
+# Said while listening, not to take the word.
+NODS = {
+    "tak", "no", "okej", "ok", "okay", "dobra", "dobrze", "jasne", "rozumiem",
+    "yeah", "super", "spoko", "fajnie",
+}  # fmt: skip
+# "Mhm" has no spelling: Parakeet writes Uh-huh, Mm, MKM, Oh, Ага, Эх.
+HUM = re.compile(r"[mhkмх]+|[aeouyаэоу]*[mhмхг]*[aeouyаэоу]?[mhмх]*")
+
+
 class State(enum.Enum):
     OFF = "off"
     WAITING = "waiting"
@@ -143,7 +155,7 @@ class Close:
     pass
 
 
-TIMERS = ("idle", "question", "confirm", "still")
+TIMERS = ("idle", "question", "confirm", "still", "cut")
 
 
 @dataclass
@@ -155,7 +167,14 @@ class Conversation:
     asked: Ask | None = None
     turn_done: bool = True
     talking: bool = False
-    said: str = ""
+    # The last two sentences, and the one that was silenced because the user
+    # seems to be cutting in.
+    said: list[str] = field(default_factory=list)
+    held: Sentence | None = None
+    # Where the user cut in, for Claude to know what was heard.
+    cut: str = ""
+    # It hears itself: speakers instead of a headset.
+    echoes: bool = False
     out: list = field(default_factory=list)
 
     def handle(self, event) -> list:
@@ -207,6 +226,8 @@ class Conversation:
                 self._start("idle", SPEECH_SECONDS + IDLE_SECONDS)
         elif self.state is State.CONFIRMING:
             self._start("confirm", SPEECH_SECONDS + CONFIRM_SECONDS)
+        elif self.talking and not self.asked and not self.echoes:
+            self._start("cut", CUT_SECONDS)
 
     def _heard(self, speech: Speech):
         heard = parse(speech.text)
@@ -224,12 +245,42 @@ class Conversation:
             self._stop()
         elif self.state is State.CONFIRMING:
             self._confirm(heard.kind, speech)
+        elif not self.asked and (self.state is State.SPEAKING or speech.overlap):
+            self._cut_in(heard.rest if heard.kind is Kind.WAKE else speech.text, heard.kind)
 
-    def _echo(self, text: str) -> bool:
+    def _echo(self, text: str, shortest: int = 1) -> bool:
         """Claude's own last words, from a speaker or a loud headset."""
         heard = re.findall(r"\w+", text.lower())
-        said = set(re.findall(r"\w+", self.said.lower()))
-        return bool(heard) and sum(word in said for word in heard) >= 0.6 * len(heard)
+        said = set(re.findall(r"\w+", " ".join(self.said).lower()))
+        if len(heard) < shortest or sum(word in said for word in heard) < 0.6 * len(heard):
+            return False
+        self.echoes = True
+        return True
+
+    def _cut_in(self, text: str, kind: Kind):
+        """The user spoke while Claude was talking: do they want the word?"""
+        self._cancel("cut")
+        words = re.findall(r"\w+", text.lower())
+        nod = kind is Kind.YES or all(word in NODS or HUM.fullmatch(word) for word in words)
+        # A word or two from the sentence may well be the user's.
+        if kind is not Kind.WAKE and (nod or self._echo(text, shortest=3)):
+            return self._go_on()
+        heard = self.said[-1] if self.said else ""
+        self._drop()
+        self._cancel("still")
+        if not self.turn_done:
+            self.out.append(Interrupt())
+        self.turn_done = True
+        self.state = State.LISTENING
+        self._question(text)
+        self.cut = heard
+
+    def _go_on(self):
+        """It was nothing: say the silenced sentence again."""
+        if self.held:
+            self.queue.appendleft(self.held)
+            self.held = None
+            self._next()
 
     def _question(self, text: str):
         """A piece of a question; the silence after it decides whether more comes."""
@@ -263,14 +314,26 @@ class Conversation:
     def _timeout(self, name: str):
         if name == "question" and self.state is State.LISTENING and self.question:
             self.out.append(Play("thinking"))
-            self.out.append(Send(" ".join(self.question)))
+            text = " ".join(self.question)
+            if self.cut:
+                text = f"[I cut in while you were saying: {self.cut}]\n{text}"
+            self.out.append(Send(text))
             self.question = []
+            self.cut = ""
             self.turn_done = False
             self._think()
         elif name == "idle" and self.state is State.LISTENING:
             self._close()
         elif name == "confirm" and self.state is State.CONFIRMING:
             self._answer(False)
+        elif name == "cut" and self.held:
+            # The speech never ended, so it was none.
+            self._go_on()
+        elif name == "cut" and self.talking and not self.asked:
+            self.held = Sentence(self.said[-1])
+            self.talking = False
+            self.out.append(Hush())
+            self._start("cut", SPEECH_SECONDS)
         elif name == "still" and self.state is State.THINKING:
             self.out.append(Play("thinking"))
             self._think()
@@ -283,7 +346,7 @@ class Conversation:
 
     def _next(self):
         """Say what is next, unless something is being said or asked."""
-        if self.talking or self.asked:
+        if self.talking or self.asked or self.held:
             return
         if self.queue:
             item = self.queue.popleft()
@@ -293,7 +356,7 @@ class Conversation:
             self.state = State.SPEAKING
             self.talking = True
             self.question = []
-            self.said = item.text
+            self.said = [*self.said[-1:], item.text]
             self.out.append(Say(item.text))
         elif self.turn_done and self.state is not State.LISTENING:
             self._listen()
@@ -325,6 +388,8 @@ class Conversation:
         self.out += [Open(resume), Play("listening")]
         self.turn_done = True
         self.question = []
+        self.said = []
+        self.echoes = False
         self.state = State.LISTENING
         self._start("idle", IDLE_SECONDS)
 
@@ -343,7 +408,8 @@ class Conversation:
         waiting = [self.asked] if self.asked else []
         waiting += [item for item in self.queue if isinstance(item, Ask)]
         self.out += [Answer(ask.id, False) for ask in waiting]
-        self.asked = None
+        self.asked = self.held = None
+        self.cut = ""
         self.queue.clear()
         self.question = []
         if self.talking:
@@ -352,7 +418,7 @@ class Conversation:
 
     def _stop(self):
         self._drop()
-        self._cancel("confirm")
+        self._cancel("confirm", "cut")
         if not self.turn_done:
             self.out.append(Interrupt())
         self.turn_done = True

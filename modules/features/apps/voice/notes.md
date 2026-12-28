@@ -59,6 +59,19 @@ is why its task is read aloud up to 600 characters. Any form of the command the
 gate does not know is read as it is. `t3 thread list --json` is too long for one
 tool result, and Claude then asks to read a file; the plain list fits.
 
+## 2026-12-28 — cutting in
+
+Speak while it reads an answer: it falls silent after 0.7 s of speech, and what
+was said becomes the next question. Claude is told which sentence it was at.
+
+- A nod, a cough or a hum does not cut in. If it fell silent for one, it says
+  the sentence again. "Mhm" has no spelling: hummed, Parakeet writes Uh-huh, Mm,
+  Oh, Uh oh, so `conversation.HUM` goes by the shape of the word.
+- "Nie" sometimes comes out as "Yeah", which counts as a nod. "Stop" is sure.
+- A question about consent is not cut: only yes, no, "stop" and the goodbye count.
+- On speakers it hears itself. After the first echo it no longer falls silent at
+  the sound of speech, only once the text is known, until the conversation ends.
+
 ## 2026-12-28 — pinning
 
 - `sherpa-onnx` needs its own export of Parakeet. The files of old Handy fail
@@ -76,6 +89,7 @@ Simulated microphone, real models and real Claude (Sonnet):
 | end of "hej Claude" → listening | 0.5 s |
 | end of a question → first spoken word | 2.7–2.9 s |
 | "stop" → silence | 0.8 s |
+| start of cutting in → silence | 1.0 s |
 | no network → it says so | 7 s |
 | processor while nobody speaks | 0.7 % of one core |
 | memory of the service | 0.9 GB, 1.2 GB after use |
