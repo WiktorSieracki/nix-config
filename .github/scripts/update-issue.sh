@@ -6,8 +6,10 @@ set -euo pipefail
 result=$1 body=$2
 title='The weekly flake.lock update is failing'
 
-number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --app github-actions --limit 100 \
-  --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+# Not `gh issue list --app github-actions`: it finds nothing. The oldest one, so
+# that all runs agree on which it is.
+number=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&direction=asc&per_page=100" \
+  --jq "map(select(.title == \"$title\")) | .[0].number // empty")
 
 case "$result" in
   success)

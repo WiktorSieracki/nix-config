@@ -126,6 +126,8 @@ failed='- **host (desktopNixos)**: `error: gone`'
 expect "status of one failed job" "host (desktopNixos): error: gone" "$(bash "$dir/status-line.sh" <<<"$failed")"
 expect "status of two failed jobs" "host (desktopNixos): error: gone (+1 more)" "$(bash "$dir/status-line.sh" <<<"$failed
 $failed")"
+expect "a host comes before the plan" "host (desktopNixos): error: gone (+1 more)" "$(bash "$dir/status-line.sh" <<<"- **plan**: \`error: gone\`
+$failed")"
 long=$(bash "$dir/status-line.sh" <<<"${failed/gone/$(printf 'x%.0s' {1..300})}
 $failed")
 expect "a long error still fits a status" "140 (+1 more)" "${#long} ${long: -9}"
@@ -136,7 +138,7 @@ cat >"$dry/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$1 $2" in
-  "issue list") if [ -e "$ISSUE" ]; then echo 7; fi ;;
+  "api repos/o/r/issues"*) if [ -e "$ISSUE" ]; then echo 7; fi ;;
   "issue create") echo create >>"$CALLS"; touch "$ISSUE" ;;
   "issue comment") echo "comment $3" >>"$CALLS" ;;
   "issue close") echo "close $3" >>"$CALLS"; rm "$ISSUE" ;;
