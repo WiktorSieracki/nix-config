@@ -35,7 +35,7 @@
   mkVoice = pkgs:
     pkgs.writeShellApplication {
       name = "voice";
-      runtimeInputs = [pkgs.pipewire pkgs.grim];
+      runtimeInputs = [pkgs.pipewire pkgs.grim pkgs.wtype];
       runtimeEnv = {
         PYTHONPATH = "${source}:${piperPath pkgs}";
         PYTHONDONTWRITEBYTECODE = "1";
@@ -116,5 +116,27 @@ in {
       export HOME=$PWD PYTHONPATH=${source}:${piperPath pkgs} VOICE_MODELS=${mkModels pkgs}
       python3 -m unittest discover -s ${source}/tests -t ${source} -v 2>&1 | tee $out
     '';
+
+    # Clicks, scrolls and types on two monitors, in a sway that shows nowhere.
+    checks.voice-hands =
+      pkgs.runCommand "voice-hands" {
+        nativeBuildInputs = [(mkPython pkgs) pkgs.sway-unwrapped pkgs.wev pkgs.wtype];
+        config = pkgs.writeText "sway.conf" ''
+          output HEADLESS-1 resolution 1920x1080 position 0 0 scale 1.5
+          output HEADLESS-2 resolution 1920x1080 position 1280 100 transform 90
+          default_border none
+          exec python3 ${source}/tests/hands_in_sway.py > /build/result 2>&1
+        '';
+        # wev labels its window in a font of the system.
+        FONTCONFIG_FILE = pkgs.makeFontsConf {fontDirectories = [];};
+      } ''
+        export HOME=$PWD PYTHONPATH=${source} XDG_RUNTIME_DIR=/build/run
+        mkdir -m 700 $XDG_RUNTIME_DIR
+        WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+          timeout 90 sway -c $config > sway.log 2>&1 || true
+        cat /build/result || cat sway.log
+        test -e $XDG_RUNTIME_DIR/passed
+        touch $out
+      '';
   };
 }

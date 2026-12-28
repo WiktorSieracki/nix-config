@@ -81,6 +81,32 @@ is why its task is read aloud up to 600 characters. Any form of the command the
 gate does not know is read as it is. `t3 thread list --json` is too long for one
 tool result, and Claude then asks to read a file; the plain list fits.
 
+## 2026-12-28 — mouse and keyboard
+
+`mouse` and `keyboard` beside `screenshot`: `pointer.py` (zwlr_virtual_pointer_v1)
+and `wtype`. Not `cua-driver`: it refuses clicks at a position while two monitors
+are on. The check `voice-hands` clicks on a scaled and a rotated monitor in a
+hidden sway.
+
+- Positions are pixels of the picture Claude got, turned into a share of the whole
+  desktop. Binding the pointer to one monitor fails on a rotated one: the
+  compositor turns the position with the panel.
+- Pictures stay below 1.17 megapixels. A larger one is shrunk on the way, and the
+  positions Claude reads from it are off.
+- Niri's own shortcuts do not hear a virtual keyboard. Claude uses `niri msg
+  action`, for which the session gets `NIRI_SOCKET`.
+- Symptom: clicking a bar in T3 Code's Usage shows no details. Cause: they open on
+  hover and a click closes them again when the mouse already rested there. The
+  instructions say to click once more.
+- Seen once: Claude moved the user's Spotify window out of its way. The
+  instructions now forbid that.
+- Buttons that spend, send or delete are left alone unless asked for by name. That
+  is an instruction, not a lock.
+
+Tried on desktopNixos with a simulated voice: "open Usage in T3 Code, click the
+Claude bar, read the banked reset, do not use it" took about 40 s from the end of
+the request to the end of the answer.
+
 ## 2026-12-28 — cutting in
 
 Speak while it reads an answer: it falls silent after 0.7 s of speech, and what

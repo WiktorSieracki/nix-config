@@ -8,8 +8,12 @@ from unittest import mock
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, SystemMessage
 from claude_agent_sdk.types import StreamEvent
 
+from voice import screen
 from voice.brain import ERRORS, NO_CONNECTION, TROUBLE, Session, options
 from voice.conversation import Ask, Failed, Sentence, TurnDone
+from voice.screen import Monitor
+
+HAND = ("move", "click", "drag", "scroll")
 
 
 def delta(text, parent=None):
@@ -152,14 +156,88 @@ class Brain(unittest.IsolatedAsyncioTestCase):
             await self.say()
         self.assertEqual(self.events, [Sentence("Jestem."), TurnDone()])
 
+    async def test_claude_can_reach_the_desktop(self):
+        with mock.patch.object(screen, "session", mock.AsyncMock(return_value={"NIRI_SOCKET": "/n"})):
+            self.start([result()])
+            await self.say()
+        self.assertEqual(FakeClient.last.options.env["NIRI_SOCKET"], "/n")
+
+    def desk(self):
+        """A screen with two monitors, and the list of what was done to it."""
+        done = []
+
+        async def hand(work):
+            work(mock.Mock(**{f"{a}.side_effect": lambda *v, a=a: done.append((a, *v)) for a in HAND}))
+
+        async def note(kind, value):
+            done.append((kind, value))
+
+        left = Monitor("DP-6", "left", True, 1440, 810, 0.75, (0, 0, 0.5, 1))
+        right = Monitor("HDMI-A-2", "right", False, 1440, 810, 0.75, (0.5, 0, 0.5, 1))
+        for name, fake in dict(
+            monitors=mock.AsyncMock(return_value=[left, right]),
+            picture=mock.AsyncMock(return_value=b"jpeg"),
+            keep=mock.AsyncMock(return_value=Path("/x.png")),
+            hand=hand,
+            write=lambda text: note("write", text),
+            press=lambda keys: note("press", keys),
+        ).items():
+            patch = mock.patch.object(screen, name, fake)
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch("voice.brain.SETTLE_SECONDS", 0)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return done
+
     async def test_screenshot(self):
         self.start([])
-        with mock.patch("voice.brain.capture", return_value=(b"png", Path("/x.png"))) as capture:
-            image, kept = (await self.tool("screenshot", keep=True))["content"]
-        capture.assert_called_once_with(False, True)
-        self.assertEqual((image["type"], image["data"], kept["text"]), ("image", "cG5n", "Saved as /x.png"))
-        with mock.patch("voice.brain.capture", side_effect=OSError("no display")):
+        self.desk()
+        image, where = (await self.tool("screenshot"))["content"]
+        self.assertEqual((image["type"], image["data"]), ("image", "anBlZw=="))
+        self.assertIn("DP-6, the left monitor, in use", where["text"])
+        self.assertEqual(len((await self.tool("screenshot", all_monitors=True))["content"]), 4)
+        self.assertIn("/x.png", (await self.tool("screenshot", keep=True))["content"][-1]["text"])
+        with mock.patch.object(screen, "picture", side_effect=OSError("no display")):
             self.assertTrue((await self.tool("screenshot"))["is_error"])
+
+    async def test_mouse(self):
+        self.start([])
+        done = self.desk()
+        seen = await self.tool("mouse", action="click", monitor="right", x=720, y=405)
+        self.assertIn("HDMI-A-2", seen["content"][1]["text"])
+        (move, x, y), click = done
+        self.assertEqual((move, round(x, 2), round(y, 2), click), ("move", 0.75, 0.5, ("click", "left", 1)))
+        done.clear()
+        await self.tool("mouse", action="double_click", monitor="left", x=1, y=1)
+        await self.tool("mouse", action="right_click", monitor="left", x=1, y=1)
+        await self.tool("mouse", action="scroll", monitor="left", x=1, y=1, direction="up", notches=99)
+        self.assertEqual(done[1::2], [("click", "left", 2), ("click", "right", 1), ("scroll", "up", 30)])
+        done.clear()
+        await self.tool("mouse", action="move", monitor="left", x=1, y=1)
+        await self.tool("mouse", action="drag", monitor="left", x=0, y=0, to_x=1439, to_y=809)
+        self.assertEqual([what for what, *_ in done], ["move", "drag"])
+
+    async def test_mouse_does_nothing_outside_the_picture_or_without_a_place(self):
+        self.start([])
+        done = self.desk()
+        for wrong in (
+            dict(monitor="right", x=1440, y=0),
+            dict(monitor="third", x=0, y=0),
+            dict(monitor="right", x=0),
+        ):
+            self.assertTrue((await self.tool("mouse", action="click", **wrong))["is_error"])
+        self.assertTrue((await self.tool("mouse", action="drag", monitor="left", x=0, y=0))["is_error"])
+        self.assertEqual(done, [])
+
+    async def test_keyboard(self):
+        self.start([])
+        done = self.desk()
+        await self.tool("keyboard", text="zażółć")
+        await self.tool("keyboard", keys="ctrl+t")
+        self.assertEqual(done, [("write", "zażółć"), ("press", "ctrl+t")])
+        self.assertTrue((await self.tool("keyboard"))["is_error"])
+        self.assertTrue((await self.tool("keyboard", text="a", keys="b"))["is_error"])
 
     async def test_without_questions_everything_runs_until_stop(self):
         self.start([])
@@ -191,8 +269,9 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.decision(free), self.decision(secret)), ("allow", "deny"))
         self.assertFalse(yes.done() or no.done())
         self.assertEqual([type(e) for e in self.events], [Ask, Ask])
-        self.session.answer(self.events[1].id, False)
-        self.session.answer(self.events[0].id, True)
+        # Each call is judged in a thread, so either question may come first.
+        for asked in self.events:
+            self.session.answer(asked.id, "rm x" not in asked.text)
         self.session.answer("99", True)
         await asyncio.gather(yes, no)
         self.assertEqual((self.decision(yes), self.decision(no)), ("allow", "deny"))
