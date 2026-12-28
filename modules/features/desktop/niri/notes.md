@@ -83,10 +83,15 @@ has to be clicked again after every login.
 declarative wrapper-modules setting cannot express "start inhibited". While
 active, the shell binds a native Wayland `IdleInhibitor` per screen, which stops
 niri's `ext-idle-notify-v1` clock and therefore `IdleService` entirely.
-**Fix**: `hooks.startup` (noctalia.nix) calls `noctalia-ipc call idleInhibitor
-enable` after pinning the wallpaper, so every session starts inhibited; the bar /
+**Fix**: on a host with `noctalia.keepAwake = true` (the desktop, the sandbox)
+`hooks.startup` (noctalia.nix) calls `noctalia-ipc call idleInhibitor enable`
+after pinning the wallpaper, so every session starts inhibited; the bar /
 control-center toggle still turns it off for the rest of the session. The idle
 timeouts are deliberately left enabled so that toggle has something to re-arm.
+**Since 2026-12-28** this is off by default: the hook used to run on every host,
+so the laptop never blanked or locked itself (#75). The noctalia package is
+shared, so the option only creates `/etc/noctalia/keep-awake`, which the hook
+looks for.
 
 ## Gotcha: the scratchpad workspace must not be permanent (2026-12-23)
 

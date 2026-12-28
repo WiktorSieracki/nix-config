@@ -170,6 +170,8 @@ in {
     };
     users.users.tester.initialPassword = "sandbox";
     security.sudo.wheelNeedsPassword = false;
+    # An idle lock would shut the agent out of the session it is testing.
+    noctalia.keepAwake = true;
 
     # Real hosts inherit allowUnfree from the `nix` feature, which a sandbox for
     # some *other* feature has no reason to enable — without this, testing e.g.

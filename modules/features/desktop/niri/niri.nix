@@ -33,10 +33,14 @@
             > /dev/null || true
         '';
       };
-    mediaKey = command: _: {
+    whenLocked = command: _: {
       props."allow-when-locked" = true;
-      content."spawn-sh" = noctaliaCall command;
+      content."spawn-sh" = command;
     };
+    mediaKey = command: whenLocked (noctaliaCall command);
+    # Without a backlight brightnessctl falls back to any LED it finds.
+    brightnessKey = command:
+      whenLocked ''[ -z "$(ls /sys/class/backlight)" ] || ${noctaliaCall "brightness ${command}"}'';
   in
     inputs.wrapper-modules.wrappers.niri.wrap {
       inherit pkgs;
@@ -280,6 +284,8 @@
               "XF86AudioPause" = mediaKey "media playPause";
               "XF86AudioNext" = mediaKey "media next";
               "XF86AudioPrev" = mediaKey "media previous";
+              "XF86MonBrightnessUp" = brightnessKey "increase";
+              "XF86MonBrightnessDown" = brightnessKey "decrease";
 
               "Mod+Shift+E".quit = _: {};
               "Ctrl+Alt+Delete".quit = _: {};
@@ -395,6 +401,15 @@ in {
           "/etc/xdg/xdg-desktop-portal/niri-portals.conf"
       )
 
+      # The laptop's own keys work, also on the lock screen.
+      niri_config = machine.succeed(f"cat {niri.removesuffix('/bin/niri')}/niri-config.kdl")
+      for key in [
+          "AudioRaiseVolume", "AudioLowerVolume", "AudioMute", "AudioMicMute",
+          "AudioPlay", "AudioNext", "AudioPrev", "MonBrightnessUp", "MonBrightnessDown",
+      ]:
+          bind = f'"XF86{key}" "allow-when-locked"=true'
+          assert bind in niri_config, f"missing: {bind}"
+
       # An NVIDIA card whose encoder does not open (driver updated without a
       # reboot, no memory left) must not cost a recording: libx264 takes over.
       machine.succeed(
@@ -421,6 +436,27 @@ in {
       # libx264 signs its files; the index (moov) is written when one is finished.
       video = machine.succeed("find /run/recording -name '*.mp4'").strip()
       machine.succeed(f"grep -qa 'x264 - core' {video}", f"grep -qa moov {video}")
+
+      # Keep-awake at login is a choice of the host: without it the screen turns
+      # off and locks when idle.
+      def noctalia_log(unit):
+          machine.succeed(
+              f"systemd-run --unit={unit} {env} -E WAYLAND_DISPLAY=wayland-1 "
+              "-E LIBGL_ALWAYS_SOFTWARE=1 $(command -v noctalia-shell)"
+          )
+          # The hook runs around the time the idle timers are created.
+          machine.wait_until_succeeds(f"journalctl -u {unit} | grep 'Idle.*onitor'", timeout=90)
+          machine.sleep(8)
+          log = machine.succeed(f"journalctl -u {unit} --no-pager")
+          machine.succeed(f"systemctl stop {unit}")
+          return log
+
+      machine.fail("test -e /etc/noctalia/keep-awake")
+      log = noctalia_log("noctalia-default")
+      assert "Manual inhibition enabled" not in log, log
+      machine.succeed("mkdir -p /etc/noctalia && touch /etc/noctalia/keep-awake")
+      log = noctalia_log("noctalia-keep-awake")
+      assert "Manual inhibition enabled" in log, log
     '';
   };
 }
