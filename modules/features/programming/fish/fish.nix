@@ -117,8 +117,9 @@ in {
         shellAliases = {
           npx = "pnpx";
           npm = "pnpm";
-          nnpm = "npm";
-          nnpx = "npx";
+          # An alias is a function, so a plain "npm" would be the alias above.
+          nnpm = "command npm";
+          nnpx = "command npx";
         };
 
         plugins = [
@@ -186,17 +187,25 @@ in {
         environment.etc."fish-init-with-database".text =
           withDatabase.config.programs.fish.interactiveShellInit;
         # ...and the search branch, on a stub package list, runs directly.
-        environment.systemPackages = [
-          (pkgs.writeShellScriptBin "fakecloud" "")
-          (mkCommandNotFound {
-            inherit pkgs;
-            nixIndex = stubLocate;
-            packageList = stubList;
-          })
-        ];
+        environment.systemPackages =
+          # What the npm aliases lead to: each says its own name.
+          map (name: pkgs.writeShellScriptBin name ''echo "${name} $*"'') ["npm" "npx" "pnpm" "pnpx"]
+          ++ [
+            (pkgs.writeShellScriptBin "fakecloud" "")
+            (mkCommandNotFound {
+              inherit pkgs;
+              nixIndex = stubLocate;
+              packageList = stubList;
+            })
+          ];
       })
     ];
     testScript = ''
+      # npm and npx mean pnpm; nnpm and nnpx are the way to the real ones.
+      for alias, command in [("npm", "pnpm"), ("npx", "pnpx"), ("nnpm", "npm"), ("nnpx", "npx")]:
+          out = machine.succeed(f"su - tester -c \"fish -ic '{alias} --version'\"")
+          assert out.splitlines()[-1] == f"{command} --version", (alias, out)
+
       def in_tty(command):
           return machine.succeed(f"script -qc '{command}' /dev/null 2>&1 || true")
 

@@ -27,3 +27,12 @@ they are needed, from the vendor's download.
 
 Files uploaded before that stay until Cachix evicts the least recently used
 ones, or someone deletes them on app.cachix.org.
+
+## 2026-12-28 (#84): `--json-format 1`
+
+`nix path-info --json` without a format is deprecated. Format 1 has full store
+paths as top-level keys, which the `jq` filter reads; format 2 nests them under
+`info`. An older Nix may not know the flag; checked with 2.35.6 (hosts) and
+present in 2.34.8. On the CI runner `cache-push.sh` runs with the installer's Nix
+(2.35.4 on this date). `cache-push --dry-run` prints what
+would be uploaded, without a token.
