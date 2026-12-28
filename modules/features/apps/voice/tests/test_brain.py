@@ -9,7 +9,7 @@ from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage
 from claude_agent_sdk.types import StreamEvent
 
 from voice import screen
-from voice.brain import ERRORS, NO_CONNECTION, TROUBLE, Session, options
+from voice.brain import ERRORS, NO_CONNECTION, TROUBLE, Memory, Session, options
 from voice.conversation import Ask, Failed, Sentence, TurnDone
 from voice.screen import Monitor
 
@@ -32,6 +32,7 @@ class FakeClient:
 
     turns = []
     broken = False
+    gone = False
     model = None
 
     def __init__(self, options):
@@ -43,7 +44,10 @@ class FakeClient:
         if FakeClient.broken:
             FakeClient.broken = False
             raise ConnectionError
+        if FakeClient.gone and self.options.resume:
+            raise RuntimeError("No conversation found with session ID: x")
         FakeClient.last = self
+        self.resumed = self.options.resume
         return self
 
     async def __aexit__(self, *_):
@@ -80,10 +84,14 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         self.events = []
         FakeClient.turns, FakeClient.broken = [], False
 
-    def start(self, *turns):
+    def memory(self, boot="first"):
+        (self.tmp / "boot").write_text(boot + "\n")
+        return Memory(self.tmp / "state", self.tmp / "boot")
+
+    def start(self, *turns, resume=None):
         FakeClient.turns = list(turns)
         self.session = Session(
-            self.events.append, ClaudeAgentOptions(cwd=self.tmp), self.tmp / "state/last", FakeClient
+            self.events.append, ClaudeAgentOptions(cwd=self.tmp, resume=resume), self.memory(), FakeClient
         )
         self.addAsyncCleanup(self.session.close)
 
@@ -101,7 +109,7 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         self.start([delta("Cześć"), stop, result()])
         await self.say()
         self.assertEqual(self.events, [Sentence("Cześć"), TurnDone()])
-        self.assertEqual((self.tmp / "state/last").read_text(), "abc")
+        self.assertEqual(self.memory().last, "abc")
 
     async def test_interrupted_turn_says_nothing_more_and_the_next_one_does(self):
         self.start([delta("Raz. "), "wait", delta("Dwa. "), result()], [delta("Trzy. "), result()])
@@ -116,6 +124,46 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         await self.say()
         await self.say()
         self.assertEqual(self.events, [Failed(ERRORS["rate_limit"]), Failed(TROUBLE)])
+
+    def test_a_session_lasts_until_the_computer_starts_again(self):
+        self.assertEqual((self.memory().last, self.memory().before), (None, None))
+        self.memory().keep("monday")
+        self.assertEqual(self.memory().last, "monday")
+        self.assertEqual(self.memory().before, "monday")
+        # The computer was started again.
+        self.assertEqual(self.memory("second").last, None)
+        self.assertEqual(self.memory("second").before, "monday")
+        self.memory("second").keep("tuesday")
+        self.memory("second").keep("tuesday")
+        self.assertEqual(self.memory("second").last, "tuesday")
+        self.assertEqual(self.memory("second").before, "monday")
+        self.assertEqual(self.memory("third").before, "tuesday")
+
+    def test_a_file_it_cannot_read_means_a_new_session(self):
+        (self.tmp / "state").mkdir()
+        for text in ("", "only-an-id", "a\nb\nc\nd"):
+            (self.tmp / "state/last-session").write_text(text)
+            self.assertEqual(self.memory().last, None)
+
+    async def test_remembered_before_the_answer_ends(self):
+        self.start([SystemMessage(subtype="init", data={"session_id": "early"}), "wait", result()])
+        await self.say()
+        self.assertEqual(self.memory().last, "early")
+
+    async def test_a_session_that_is_gone_is_replaced_without_a_word(self):
+        self.start([delta("Jestem. "), result()], resume="gone")
+        with mock.patch.object(FakeClient, "gone", True), self.assertLogs("voice"):
+            await self.say()
+        self.assertEqual(self.events, [Sentence("Jestem."), TurnDone()])
+        self.assertEqual(self.memory().last, "abc")
+
+    async def test_a_failure_to_connect_does_not_forget_at_once(self):
+        FakeClient.broken = True
+        self.start([delta("Jestem. "), result()], resume="kept")
+        await self.say()
+        await self.say()
+        self.assertEqual(FakeClient.last.resumed, "kept")
+        self.assertEqual(self.events[0], Failed(TROUBLE))
 
     async def test_no_network_is_said_once(self):
         retry = [SystemMessage(subtype="api_retry", data={"attempt": n}) for n in (1, 2, 3, 4)]

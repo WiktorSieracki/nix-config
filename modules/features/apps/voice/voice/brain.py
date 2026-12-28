@@ -41,6 +41,9 @@ see no screen, so everything they need has to be in your words.
 - The user may cut in while you talk. Their message then starts with a line in
   square brackets naming the sentence you were at; they heard nothing after it.
   Go straight to what they say now.
+- The conversation goes on since the computer was started, with pauses of hours.
+  Refer to what was said earlier. What may have changed since, look up again: the
+  time, the to-do list, the screen, files, threads.
 - Before slow work, say in a few words what you are checking.
 - Search with Grep and Glob, in as small a folder as you can.
 {consent}
@@ -128,16 +131,53 @@ RETRIES = 3
 SETTLE_SECONDS = 0.7
 
 
+class Memory:
+    """Which session to go on with: one lasts from one start of the computer to the next."""
+
+    def __init__(self, folder: Path, boot: Path = Path("/proc/sys/kernel/random/boot_id")):
+        self.path = folder / "last-session"
+        self.model = folder / "model"
+        self.boot = boot.read_text().strip()
+
+    def _read(self) -> tuple[str | None, str]:
+        """The last session and the one before this start of the computer."""
+        try:
+            boot, last, before = self.path.read_text().split("\n")
+        except (OSError, ValueError):
+            return None, ""
+        return (last, before) if boot == self.boot else (None, last)
+
+    @property
+    def last(self) -> str | None:
+        return self._read()[0]
+
+    @property
+    def before(self) -> str | None:
+        """For "wróć do poprzedniej". Without one, the last is the best there is."""
+        last, before = self._read()
+        return before or last
+
+    def keep(self, session: str):
+        last, before = self._read()
+        if session == last:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Whole or not at all: this is read at every wake.
+        new = self.path.with_suffix(".new")
+        new.write_text(f"{self.boot}\n{session}\n{before}")
+        new.replace(self.path)
+
+
 class Session:
     """A conversation. It connects at once, while the user is still talking."""
 
-    def __init__(self, emit, options: ClaudeAgentOptions, state: Path, client=ClaudeSDKClient):
+    def __init__(self, emit, options: ClaudeAgentOptions, memory: Memory, client=ClaudeSDKClient):
         self.emit = emit
         self.options = options
-        self.state = state
+        self.memory = memory
         self.make_client = client
         self.asks = options.permission_mode != "bypassPermissions"
-        self.chosen = state.with_name("model")
+        self.chosen = memory.model
         self.client = None
         self.inbox = asyncio.Queue()
         self.waiting = asyncio.Event()
@@ -279,12 +319,15 @@ class Session:
                 log.warning("the chosen model was not set: %s", type(error).__name__)
 
     async def run(self):
+        failed = 0
         while True:
+            connected = False
             try:
                 # For `niri msg` and programs that Claude starts.
                 with contextlib.suppress(OSError):
                     self.options.env.update(await screen.session())
                 async with self.make_client(self.options) as self.client:
+                    connected, failed = True, 0
                     await self.choose_model()
                     while True:
                         number, text = await self.inbox.get()
@@ -294,6 +337,13 @@ class Session:
                             await self.turn(text)
             except Exception as error:
                 log.warning("the session failed: %s", type(error).__name__)
+                failed += not connected
+                # One that cannot be continued must not silence the assistant
+                # until the computer starts again.
+                if self.options.resume and not connected and ("No conversation found" in str(error) or failed > 1):
+                    log.warning("starting a new session")
+                    self.options.resume, failed = None, 0
+                    continue
                 # What waited was answered with this; do not answer it again.
                 if self.dropped < self.sent or not self.sent:
                     self.emit(Failed(TROUBLE))
@@ -331,6 +381,9 @@ class Session:
                 case SystemMessage(subtype="api_retry", data=data) if data.get("attempt", 0) >= RETRIES:
                     self.say(Failed(NO_CONNECTION))
                     await self.interrupt()
+                case SystemMessage(subtype="init", data={"session_id": session_id}):
+                    # Already here: the user may leave before the answer ends.
+                    self.remember(session_id)
                 case ResultMessage():
                     self.say_all(sentences.flush())
                     self.remember(message.session_id)
@@ -344,8 +397,7 @@ class Session:
 
     def remember(self, session_id: str):
         self.options.resume = session_id
-        self.state.parent.mkdir(parents=True, exist_ok=True)
-        self.state.write_text(session_id)
+        self.memory.keep(session_id)
 
     async def gate(self, call, _id, _context):
         # An exception here would count as "no opinion" and leave the call to the

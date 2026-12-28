@@ -187,25 +187,22 @@ class Service:
 
 
 async def serve(socket: Path, models: Path):
-    from .brain import Session, options
+    from .brain import Memory, Session, options
     from .ears import Ears
     from .mouth import Mouth
 
     started = time.monotonic()
     home = Path.home()
-    state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "voice/last-session"
+    state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "voice"
 
     # The user chose to be asked about nothing. VOICE_ASK=1 brings the questions back.
     asks = os.environ.get("VOICE_ASK") == "1"
-    previous = None
+    memory = Memory(state, Path(os.environ.get("VOICE_BOOT_ID", "/proc/sys/kernel/random/boot_id")))
 
-    def new_session(emit, resume: bool):
-        """A wake always opens a new one first, so that is when "the last one" is known."""
-        nonlocal previous
-        if not resume:
-            previous = state.read_text() if state.is_file() else None
-        last = previous if resume else None
-        return Session(emit, options(home, os.environ.get("VOICE_MODEL", "sonnet"), last, asks), state)
+    def new_session(emit, before: bool):
+        """A wake goes on with the last conversation since the computer was started."""
+        last = memory.before if before else memory.last
+        return Session(emit, options(home, os.environ.get("VOICE_MODEL", "sonnet"), last, asks), memory)
 
     service = Service(Ears(models), Mouth(models), new_session)
     log.info("models loaded in %.1f s", time.monotonic() - started)

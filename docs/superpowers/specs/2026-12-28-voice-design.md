@@ -52,7 +52,9 @@ another room while he wears the headset, so nothing may need the screen.
   sentence is the first question.
 - Wake phrase: "hej"/"hey" followed by a spelling of Claude (claude, klod, klaud,
   cloud, …), at the start of what was said. The list is a setting.
-- Every wake starts a new conversation. "Wróć do poprzedniej" resumes the last one.
+- Every wake goes on with the same conversation until the computer is started again.
+  "Wróć do poprzedniej" resumes the one before that. (Changed later the same day;
+  at first every wake started a new one.)
 - Answers are short and written for the ear: no Markdown, code or links.
 - Speech starts with the first finished sentence, not the whole answer.
 - When something fails (no network, usage limit), it says so in one sentence.

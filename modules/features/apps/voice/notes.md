@@ -1,8 +1,9 @@
 # voice — feature notes
 
 "Hej Claude" wakes it, "dzięki, to wszystko" or 30 s of silence ends it, "stop"
-cuts an answer, "wróć do poprzedniej" resumes the last conversation. `voice
-on|off|toggle|status`, also in the menu. Off really lets go of the microphone.
+cuts an answer. One conversation lasts until the computer is started again; "wróć
+do poprzedniej" resumes the one before that. `voice on|off|toggle|status`, also in
+the menu. Off really lets go of the microphone.
 Design: `docs/superpowers/specs/2026-12-28-voice-design.md`.
 
 ## 2026-12-28 — it asks for no consent
@@ -106,6 +107,24 @@ hidden sway.
 Tried on desktopNixos with a simulated voice: "open Usage in T3 Code, click the
 Claude bar, read the banked reset, do not use it" took about 40 s from the end of
 the request to the end of the answer.
+
+## 2026-12-28 — one conversation per start of the computer
+
+A wake goes on with the last session as long as `/proc/sys/kernel/random/boot_id`
+is the same; the first wake after a start opens a new one. `Memory` in `brain.py`
+keeps `last-session`: boot id, session, and the last session of the start before,
+which "wróć do poprzedniej" resumes.
+
+- The session is noted at its first message, not at the end of the answer, so
+  leaving in the middle keeps it.
+- Claude Code fails to connect with "No conversation found" when a session is gone.
+  A new one is started without a word; any other failure to connect does the same
+  the second time, or the assistant would be mute until the next start.
+- Suspend does not change the boot id. A long day makes a long conversation: Claude
+  Code compacts it by itself, but each answer uses more of the limit.
+- `VOICE_BOOT_ID` names another file for tests. Tried with real Claude: a name told
+  at one wake was known at the next and after a restart of the service, and not
+  known after a new boot id.
 
 ## 2026-12-28 — cutting in
 
