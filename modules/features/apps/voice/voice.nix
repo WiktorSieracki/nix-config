@@ -29,7 +29,12 @@
 
   source = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.fileFilter (file: file.hasExt "py" || file.hasExt "qml") ./.;
+    fileset = lib.fileset.fileFilter (file: file.hasExt "py" || file.hasExt "qml") ./voice;
+  };
+
+  tests = lib.fileset.toSource {
+    root = ./.;
+    fileset = lib.fileset.intersection (lib.fileset.unions [./voice ./tests]) (lib.fileset.fileFilter (file: file.hasExt "py" || file.hasExt "qml") ./.);
   };
 
   mkVoice = pkgs:
@@ -52,25 +57,28 @@
     outputs ? 1,
     tools ? [],
     start ? "",
+    prepare ? "",
   }:
     pkgs.runCommand name {
       nativeBuildInputs = [(mkPython pkgs) pkgs.sway-unwrapped pkgs.wev pkgs.wtype] ++ tools;
       config = pkgs.writeText "sway.conf" ''
         ${config}
         default_border none
-        exec python3 ${source}/tests/${script} > /build/result 2>&1
+        exec python3 ${tests}/tests/${script} > /build/result 2>&1
       '';
       # wev labels its window in a font of the system.
       FONTCONFIG_FILE = pkgs.makeFontsConf {fontDirectories = [];};
       XDG_DATA_DIRS = "${pkgs.at-spi2-core}/share";
     } ''
-      export HOME=$PWD PYTHONPATH=${source} XDG_RUNTIME_DIR=/build/run
+      export HOME=$PWD PYTHONPATH=${tests} XDG_RUNTIME_DIR=/build/run
       mkdir -m 700 $XDG_RUNTIME_DIR
+      ${prepare}
       WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=${toString outputs} WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
         timeout 90 ${start} sway -c $config > sway.log 2>&1 || true
       cat /build/result || cat sway.log
-      test -e $XDG_RUNTIME_DIR/passed
-      touch $out
+      mkdir $out
+      cp $XDG_RUNTIME_DIR/pictures/* $out/ 2> /dev/null || true
+      test -e $XDG_RUNTIME_DIR/passed || exit 1
     '';
 
   # The program that windows_in_sway.py uses.
@@ -86,6 +94,16 @@
         chmod +x $out/bin/form
       '';
     };
+
+  # The widget in noctalia's bar; its slot is `plugin:voice` in noctalia.nix.
+  mkBarPlugin = pkgs:
+    pkgs.runCommand "noctalia-plugin-voice" {nativeBuildInputs = [pkgs.qt6.qtdeclarative];} ''
+      cd ${./noctalia-plugin}
+      # A file that does not parse would silently vanish from the bar.
+      for f in *.qml; do qmlformat "$f" > /dev/null; done
+      mkdir $out
+      cp manifest.json *.qml $out/
+    '';
 in {
   flake.menuEntries.voice = {
     pkgs,
@@ -101,8 +119,30 @@ in {
   # The bus through which it uses open windows without the mouse.
   flake.modules.nixos.voice.services.gnome.at-spi2-core.enable = true;
 
-  flake.modules.homeManager.voice = {pkgs, ...}: {
+  flake.modules.homeManager.voice = {
+    pkgs,
+    lib,
+    config,
+    ...
+  }: {
     home.packages = [(mkVoice pkgs)];
+
+    # File by file, so that noctalia can keep a settings.json beside them.
+    xdg.configFile."noctalia/plugins/voice" = {
+      source = mkBarPlugin pkgs;
+      recursive = true;
+    };
+
+    # noctalia loads only plugins flagged enabled in its runtime plugins.json.
+    home.activation.enableVoiceNoctaliaPlugin = lib.hm.dag.entryAfter ["writeBoundary"] ''
+      f="${config.xdg.configHome}/noctalia/plugins.json"
+      run mkdir -p "$(dirname "$f")"
+      [ -s "$f" ] || run ${pkgs.coreutils}/bin/cp ${pkgs.writeText "plugins.json" ''{"version":2,"states":{},"sources":[]}''} "$f"
+      run ${pkgs.coreutils}/bin/chmod u+w "$f"
+      tmp=$(${pkgs.coreutils}/bin/mktemp)
+      ${lib.getExe pkgs.jq} '.states.voice = ((.states.voice // {}) + {enabled: true})' "$f" > "$tmp"
+      run ${pkgs.coreutils}/bin/mv "$tmp" "$f"
+    '';
 
     systemd.user.services.voice = {
       Unit = {
@@ -128,6 +168,10 @@ in {
     provides = {
       userBins = ["voice"];
       userUnits = ["voice.service"];
+      userFiles = [
+        "~/.config/noctalia/plugins/voice/manifest.json"
+        "~/.config/noctalia/plugins/voice/Main.qml"
+      ];
     };
   };
 
@@ -157,10 +201,14 @@ in {
 
   # With the real models: a changed model or library that no longer hears "stop"
   # fails here.
-  perSystem = {pkgs, ...}: {
+  perSystem = {
+    pkgs,
+    self',
+    ...
+  }: {
     checks.voice-unit = pkgs.runCommand "voice-unit" {nativeBuildInputs = [(mkPython pkgs)];} ''
-      export HOME=$PWD PYTHONPATH=${source}:${piperPath pkgs} VOICE_MODELS=${mkModels pkgs}
-      python3 -m unittest discover -s ${source}/tests -t ${source} -v 2>&1 | tee $out
+      export HOME=$PWD PYTHONPATH=${tests}:${piperPath pkgs} VOICE_MODELS=${mkModels pkgs}
+      python3 -m unittest discover -s ${tests}/tests -t ${tests} -v 2>&1 | tee $out
     '';
 
     # Clicks, scrolls and types on two monitors, in a sway that shows nowhere.
@@ -186,6 +234,28 @@ in {
       tools = [pkgs.grim pkgs.quickshell];
       # The build sandbox has no graphics card.
       start = "env QT_QUICK_BACKEND=software";
+    };
+
+    # The widget in noctalia's bar: state, history and eraser on two monitors.
+    # `nix build` leaves its pictures in ./result.
+    checks.voice-bar = inSway pkgs {
+      name = "voice-bar";
+      outputs = 2;
+      script = "bar_in_sway.py";
+      config = ''
+        output HEADLESS-1 resolution 1280x720 position 0 0
+        output HEADLESS-2 resolution 1280x720 position 1280 0
+      '';
+      tools = [pkgs.dbus pkgs.grim pkgs.quickshell self'.packages.myNoctalia];
+      start = "env QT_QUICK_BACKEND=software dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf --";
+      prepare = ''
+        export NOCTALIA_CONFIG_DIR=/build/noctalia/ NOCTALIA_CACHE_DIR=/build/noctalia-cache/
+        mkdir -p /build/noctalia/plugins /build/noctalia-cache
+        cp -r --no-preserve=mode ${mkBarPlugin pkgs} /build/noctalia/plugins/voice
+        echo '{"version":2,"states":{"voice":{"enabled":true}},"sources":[]}' > /build/noctalia/plugins.json
+        # Or noctalia greets a new user with a window over the whole monitor.
+        echo '{"changelogState":{"lastSeenVersion":"v${self'.packages.myNoctalia.version}"}}' > /build/noctalia-cache/shell-state.json
+      '';
     };
 
     # Uses a window while the user's mouse and focus stay in another one.

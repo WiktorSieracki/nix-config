@@ -73,16 +73,24 @@ class Show(unittest.IsolatedAsyncioTestCase):
         await draw.show(RIGHT, [BOX], 9)
         await draw.show(LEFT, [BOX], 9)
         self.assertIsNotNone(first.returncode)
-        self.assertEqual(await draw.erase(LEFT), 1)
-        self.assertEqual(await draw.erase(LEFT), 0)
+        self.assertEqual(draw.count(), 2)
+        with mock.patch.object(draw, "changed") as changed:
+            self.assertEqual(await draw.erase(LEFT), 1)
+            self.assertEqual(await draw.erase(LEFT), 0)
+            changed.assert_called_once_with()
         self.assertEqual(await draw.erase(), 1)
         self.assertEqual(draw._shown, {})
 
     async def test_one_that_went_away_by_itself_is_not_counted(self):
         self.program("echo voice-drawing: shown")
-        await draw.show(LEFT, [BOX], 9)
-        await asyncio.wait_for(draw._shown["DP-6"].wait(), 5)
-        self.assertEqual(await draw.erase(), 0)
+        with mock.patch.object(draw, "changed") as changed:
+            await draw.show(LEFT, [BOX], 9)
+            for _ in range(100):
+                if not draw.count():
+                    break
+                await asyncio.sleep(0.02)
+            self.assertEqual(changed.call_count, 2)
+            self.assertEqual(await draw.erase(), 0)
 
     async def test_failures_leave_the_old_one_and_no_process(self):
         await draw.show(LEFT, [BOX], 9)

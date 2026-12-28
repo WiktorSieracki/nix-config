@@ -44,6 +44,10 @@ class State(enum.Enum):
     CONFIRMING = "confirming"
 
 
+# Tells Claude, and not the user, where the user cut in.
+CUT_IN = "[I cut in while you were saying: "
+
+
 # --- events
 
 
@@ -316,7 +320,7 @@ class Conversation:
             self.out.append(Play("thinking"))
             text = " ".join(self.question)
             if self.cut:
-                text = f"[I cut in while you were saying: {self.cut}]\n{text}"
+                text = f"{CUT_IN}{self.cut}]\n{text}"
             self.out.append(Send(text))
             self.question = []
             self.cut = ""

@@ -1,6 +1,8 @@
 """Wires the parts together: one loop that feeds the conversation and does what it says."""
 
 import asyncio
+import contextlib
+import json
 import logging
 import os
 import time
@@ -8,21 +10,33 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import conversation as c
+from . import draw
 from .audio import SOUND_RATE, SOUNDS, Microphone, Speaker
+from .history import History
 
 log = logging.getLogger("voice")
 # Sound still leaves the headset for a moment after the player is done.
 ECHO_SECONDS = 0.3
+# A bar that hangs is let go when this much waits for it.
+MOST_UNREAD = 4 * 1024 * 1024
 
 
 class Service:
-    def __init__(self, ears, mouth, new_session, microphone=None, speaker=None):
+    def __init__(self, ears, mouth, new_session, history: History, microphone=None, speaker=None):
         self.ears = ears
         self.mouth = mouth
         self.new_session = new_session
         self.microphone = microphone or Microphone()
         self.speaker = speaker or Speaker()
         self.conversation = c.Conversation()
+        self.history = history
+        # Claude's answer that is being written down, and the last sentence of it
+        # if that was silenced: it may be said again.
+        self.answering = False
+        self.silenced = None
+        self.said = None
+        # The bars that show all this, one per noctalia.
+        self.watchers: set[asyncio.StreamWriter] = set()
         self.session = None
         self.timers: dict[str, asyncio.TimerHandle] = {}
         self.sounds = asyncio.Queue()
@@ -45,6 +59,7 @@ class Service:
         if after is not before:
             # The only thing about a conversation that reaches the journal.
             log.info("%s -> %s", before.value, after.value)
+            self.tell()
         for action in actions:
             self.act(action)
 
@@ -78,6 +93,7 @@ class Service:
             case c.Play(sound):
                 self.sounds.put_nowait((SOUNDS[sound], SOUND_RATE))
             case c.Say(text):
+                self.write_down(text)
                 self.saying = object()
                 self.sounds.put_nowait((self.make(text), self.saying))
                 self.made.pop(text)
@@ -94,6 +110,10 @@ class Service:
                 self.session = self.new_session(self.emitter(), resume)
             case c.Send(text):
                 self.session.send(text)
+                if text.startswith(c.CUT_IN):
+                    text = text.partition("]\n")[2]
+                self.tell(entry=self.history.add("you", text))
+                self.answering = False
             case c.Interrupt():
                 self.spawn(self.session.interrupt())
             case c.Answer(key, allowed):
@@ -103,7 +123,16 @@ class Service:
                 if self.session:
                     self.spawn(self.session.close())
                 self.session = None
+                self.answering = False
                 self.made.clear()
+
+    def write_down(self, text: str):
+        """What is said aloud, one entry per answer."""
+        again = self.answering and self.silenced == text
+        self.said, self.silenced = text, None
+        if not again:
+            self.tell(entry=self.history.more(text) if self.answering else self.history.add("claude", text))
+        self.answering = True
 
     def emitter(self):
         """Events of a session that was closed since are dropped."""
@@ -157,13 +186,18 @@ class Service:
 
     def hush(self):
         self.saying = None
+        self.silenced = self.said
         self.quiet_since = asyncio.get_running_loop().time()
         self.speaker.hush()
 
     # --- the `voice` command
 
     async def answer_command(self, reader, writer):
-        word = (await reader.readline()).decode().strip()
+        word = (await reader.readline()).decode(errors="replace").strip()
+        if word == "watch":
+            return await self.watch(reader, writer)
+        if word == "erase":
+            await draw.erase()
         if word in ("on", "off"):
             self.handle(c.On() if word == "on" else c.Off())
             self.microphone.switch(word == "on")
@@ -172,9 +206,47 @@ class Service:
         await writer.drain()
         writer.close()
 
+    # --- the bar
+
+    def tell(self, **more):
+        """One line of JSON to every bar: how things are, and what is new."""
+        news = {"state": self.conversation.state.value, "drawings": draw.count(), **more}
+        for writer in list(self.watchers):
+            self.write(writer, news)
+
+    def write(self, writer, news: dict):
+        if writer.transport.get_write_buffer_size() > MOST_UNREAD:
+            self.watchers.discard(writer)
+            writer.transport.abort()
+            return
+        writer.write(json.dumps(news, ensure_ascii=False).encode() + b"\n")
+
+    async def watch(self, reader, writer):
+        """`watch` stays connected. It may say `erase`."""
+        self.watchers.add(writer)
+        try:
+            self.write(
+                writer,
+                {
+                    "state": self.conversation.state.value,
+                    "drawings": draw.count(),
+                    "entries": self.history.entries,
+                },
+            )
+            async for line in reader:
+                if line.strip() == b"erase":
+                    await draw.erase()
+        except (OSError, ValueError):
+            pass  # The bar went away.
+        finally:
+            self.watchers.discard(writer)
+            with contextlib.suppress(OSError):
+                writer.close()
+
     async def run(self, socket: Path):
         self.broken = asyncio.get_running_loop().create_future()
         socket.unlink(missing_ok=True)
+        draw.changed = self.tell
         server = await asyncio.start_unix_server(self.answer_command, socket)
         os.chmod(socket, 0o600)
         self.spawn(self.listen())
@@ -204,7 +276,7 @@ async def serve(socket: Path, models: Path):
         last = memory.before if before else memory.last
         return Session(emit, options(home, os.environ.get("VOICE_MODEL", "sonnet"), last, asks), memory)
 
-    service = Service(Ears(models), Mouth(models), new_session)
+    service = Service(Ears(models), Mouth(models), new_session, History(state / "history.jsonl"))
     log.info("models loaded in %.1f s", time.monotonic() - started)
     await service.run(socket)
     raise SystemExit(1)

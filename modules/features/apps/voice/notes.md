@@ -82,6 +82,24 @@ is why its task is read aloud up to 600 characters. Any form of the command the
 gate does not know is read as it is. `t3 thread list --json` is too long for one
 tool result, and Claude then asks to read a file; the plain list fits.
 
+## 2026-12-28 — the widget in the bar
+
+- `noctalia-plugin/` is a noctalia plugin that stays connected to `voice.sock`
+  with the command `watch`: one line of JSON with everything, then one per change.
+  Nothing is polled. It may send `erase` on the same connection.
+- The history is `~/.local/state/voice/history.jsonl`, mode 0600, the newest 200
+  entries. It never leaves the computer by itself; the conversation with Claude
+  does, as before. `plugin:voice getStatus` gives numbers only, no words.
+- A quickshell `Socket` that failed to connect once ignores `connected = true`
+  from then on. The plugin makes a new one for every try, or it would miss a
+  service that starts after the bar.
+- noctalia reads its settings and plugins at start only. After a change of the
+  plugin restart it, by PID.
+- With an empty cache noctalia covers one monitor with its "Privacy Update"
+  window. `voice-bar` writes `lastSeenVersion` into `shell-state.json` for that.
+- `voice-bar` finds the widgets by comparing pictures. Look only at the right end
+  of the bar: the workspace pill changes its colour with the mouse.
+
 ## 2026-12-28 — drawing on the screen
 
 `draw` shows a box, circle, arrow, underline, freehand line or label on top of the

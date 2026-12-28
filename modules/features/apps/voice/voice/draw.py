@@ -23,6 +23,18 @@ _shown: dict[str, asyncio.subprocess.Process] = {}
 _readers: set[asyncio.Task] = set()
 
 
+def _nobody():
+    pass
+
+
+# Called whenever a drawing appears or goes, for the eraser in the bar.
+changed = _nobody
+
+
+def count() -> int:
+    return len(_shown)
+
+
 def _place(monitor: Monitor, x, y) -> tuple[float, float]:
     """A pixel of the picture as a share of the monitor. On the edge counts as inside."""
     if not (0 <= x <= monitor.width and 0 <= y <= monitor.height):
@@ -78,13 +90,23 @@ async def show(monitor: Monitor, shapes: list[dict], seconds: float) -> float:
         raise
     # Only now, so that the old one does not leave a gap.
     before, _shown[monitor.name] = _shown.get(monitor.name), process
-    if before:
-        await _end(before)
-    # Somebody has to read what it writes, or it would block.
-    reader = asyncio.create_task(process.stdout.read())
+    reader = asyncio.create_task(_watch(monitor.name, process))
     _readers.add(reader)
     reader.add_done_callback(_readers.discard)
+    changed()
+    if before:
+        await _end(before)
     return drawing["seconds"]
+
+
+async def _watch(name: str, process):
+    """Until it is gone, however that comes."""
+    # Somebody has to read what it writes, or it would block.
+    await process.stdout.read()
+    await process.wait()
+    if _shown.get(name) is process:
+        del _shown[name]
+        changed()
 
 
 async def _until_shown(process):
@@ -110,6 +132,8 @@ async def erase(monitor: Monitor | None = None) -> int:
     """Takes away the drawing of one monitor or all of them. Returns how many there were."""
     names = [monitor.name] if monitor else list(_shown)
     gone = [_shown.pop(name) for name in names if name in _shown]
+    if gone:
+        changed()
     there = [process for process in gone if process.returncode is None]
     await asyncio.gather(*(_end(process) for process in there))
     return len(there)

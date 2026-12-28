@@ -1,12 +1,18 @@
 import asyncio
+import json
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
+from voice import draw
 from voice.audio import FRAME, SOUND_RATE, Microphone, Speaker
-from voice.conversation import Sentence, State, TurnDone
+from voice.conversation import CUT_IN, Send, Sentence, State, TurnDone
 from voice.ears import Piece
+from voice.history import MOST, History
 from voice.service import Service
 
 SILENCE = np.zeros(4, dtype=np.int16)
@@ -94,7 +100,11 @@ class Whole(unittest.IsolatedAsyncioTestCase):
             self.sessions.append(FakeSession(emit, resume))
             return self.sessions[-1]
 
-        self.s = Service(FakeEars(), FakeMouth(), new, FakeMicrophone(), FakeSpeaker())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        history = History(self.tmp / "history.jsonl")
+        self.s = Service(FakeEars(), FakeMouth(), new, history, FakeMicrophone(), FakeSpeaker())
         for work in (self.s.listen(), self.s.talk()):
             self.addCleanup(asyncio.create_task(work).cancel)
 
@@ -126,6 +136,68 @@ class Whole(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(session.closed)
         for word in ("tajne", "godzina", "Piąta"):
             self.assertNotIn(word, "".join(logs.output))
+
+    async def test_the_bar_hears_everything(self):
+        server = await asyncio.start_unix_server(self.s.answer_command, self.tmp / "s")
+        self.addCleanup(server.close)
+        reader, writer = await asyncio.open_unix_connection(self.tmp / "s")
+        self.addCleanup(writer.close)
+
+        async def news():
+            return json.loads(await asyncio.wait_for(reader.readline(), 1))
+
+        writer.write(b"watch\n")
+        self.assertEqual(await news(), {"state": "waiting", "drawings": 0, "entries": []})
+        await self.hear("Hej Claude, która godzina?")
+        self.assertEqual((await news())["state"], "listening")
+        await asyncio.sleep(0.9)
+        seen = [await news(), await news()]
+        entry = next(n["entry"] for n in seen if "entry" in n)
+        self.assertEqual((entry["who"], entry["text"]), ("you", "która godzina?"))
+        self.assertEqual(seen[-1]["state"], "thinking")
+        self.sessions[0].emit(Sentence("Piąta."))
+        self.sessions[0].emit(Sentence("I pół."))
+        seen = [await news(), await news()]
+        self.assertEqual({n["state"] for n in seen}, {"speaking"})
+        await self.s.speaker.playing.wait()
+        self.s.speaker.over.set()
+        entry = (await news())["entry"]
+        self.assertEqual((entry["who"], entry["text"], entry["id"]), ("claude", "Piąta. I pół.", 2))
+
+        with mock.patch.object(draw, "count", return_value=1):
+            self.s.tell()
+        self.assertEqual((await news())["drawings"], 1)
+        with mock.patch.object(draw, "erase", mock.AsyncMock()) as erase:
+            writer.write(b"erase\n")
+            await asyncio.sleep(0.05)
+            erase.assert_awaited_once_with()
+        writer.close()
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.s.watchers, set())
+
+    async def test_the_history_holds_what_was_said_and_not_twice(self):
+        await self.hear("Hej Claude, opowiedz coś.")
+        await asyncio.sleep(0.9)
+        self.sessions[0].emit(Sentence("Raz."))
+        self.s.hush()
+        self.s.write_down("Raz.")
+        self.s.write_down("Dwa.")
+        self.s.act(Send(f"{CUT_IN}Dwa.]\ndalej"))
+        self.s.write_down("Dwa.")
+        kept = History(self.tmp / "history.jsonl")
+        texts = [(e["who"], e["text"]) for e in kept.entries]
+        self.assertEqual(texts, [("you", "opowiedz coś."), ("claude", "Raz. Dwa."), ("you", "dalej"), ("claude", "Dwa.")])
+        self.assertEqual((self.tmp / "history.jsonl").stat().st_mode & 0o777, 0o600)
+
+    async def test_the_history_stays_small_and_survives_a_broken_file(self):
+        history = History(self.tmp / "h")
+        for n in range(MOST + 5):
+            history.add("you", str(n))
+        self.assertEqual(len(History(self.tmp / "h").entries), MOST)
+        self.assertEqual(History(self.tmp / "h").add("you", "x")["id"], MOST + 6)
+        (self.tmp / "h").write_text("{")
+        with self.assertLogs("voice", "WARNING"):
+            self.assertEqual(History(self.tmp / "h").entries, [])
 
     async def test_stop_cuts_and_old_news_is_dropped(self):
         await self.hear("Hej Claude, opowiedz bajkę")

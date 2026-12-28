@@ -1,0 +1,22 @@
+{
+  "id": "voice",
+  "name": "Hej Claude",
+  "version": "0.1.0",
+  "minNoctaliaVersion": "4.0.0",
+  "author": "Wiktor Sieracki",
+  "license": "MIT",
+  "repository": "https://github.com/WiktorSieracki/nix-config",
+  "description": "Shows whether the voice assistant listens, thinks or speaks, what was said, and an eraser for its drawings.",
+  "tags": ["Bar", "Panel", "Productivity"],
+  "entryPoints": {
+    "main": "Main.qml",
+    "barWidget": "BarWidget.qml",
+    "panel": "Panel.qml"
+  },
+  "dependencies": {
+    "plugins": []
+  },
+  "metadata": {
+    "defaultSettings": {}
+  }
+}
