@@ -46,7 +46,7 @@ class Monitor:
         return left + (x + 0.5) / self.width * width, top + (y + 0.5) / self.height * height
 
 
-async def _run(*command: str, env: dict | None = None, seconds: float = 0) -> bytes:
+async def run(*command: str, env: dict | None = None, seconds: float = 0) -> bytes:
     process = await asyncio.create_subprocess_exec(
         *command,
         env=env,
@@ -67,13 +67,13 @@ async def _run(*command: str, env: dict | None = None, seconds: float = 0) -> by
 
 async def session() -> dict[str, str]:
     """How to reach the desktop. The service starts before it, so its own variables are too old."""
-    lines = (await _run("systemctl", "--user", "show-environment")).decode().splitlines()
+    lines = (await run("systemctl", "--user", "show-environment")).decode().splitlines()
     now = dict(line.split("=", 1) for line in lines if "=" in line)
     names = ("WAYLAND_DISPLAY", "NIRI_SOCKET")
     return {name: now[name] for name in names if name in now}
 
 
-async def _session() -> dict[str, str]:
+async def desktop() -> dict[str, str]:
     return {**os.environ, **await session()}
 
 
@@ -85,9 +85,9 @@ def _sides(count: int) -> list[str]:
 
 async def monitors() -> list[Monitor]:
     """From left to right."""
-    env = await _session()
-    outputs = json.loads(await _run("niri", "msg", "-j", "outputs", env=env))
-    in_use = json.loads(await _run("niri", "msg", "-j", "focused-output", env=env)) or {}
+    env = await desktop()
+    outputs = json.loads(await run("niri", "msg", "-j", "outputs", env=env))
+    in_use = json.loads(await run("niri", "msg", "-j", "focused-output", env=env)) or {}
     lit = [(o["name"], o["logical"]) for o in outputs.values() if o.get("logical")]
     lit.sort(key=lambda o: (o[1]["x"], o[1]["y"]))
     if not lit:
@@ -119,7 +119,7 @@ async def choose(which: str = "") -> Monitor:
 async def picture(monitor: Monitor) -> bytes:
     """A JPEG: a PNG of a game takes megabytes, and Claude has to wait for them."""
     look = ("-t", "jpeg", "-q", "85", "-s", f"{monitor.scale:.6f}")
-    return await _run("grim", *look, "-o", monitor.name, "-", env=await _session())
+    return await run("grim", *look, "-o", monitor.name, "-", env=await desktop())
 
 
 async def keep(monitor: Monitor | None) -> Path:
@@ -128,26 +128,26 @@ async def keep(monitor: Monitor | None) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"Screenshot from {datetime.now():%Y-%m-%d %H-%M-%S}.png"
     output = ("-o", monitor.name) if monitor else ()
-    await _run("grim", *output, str(path), env=await _session())
+    await run("grim", *output, str(path), env=await desktop())
     return path
 
 
 async def hand(work):
     """Runs `work(pointer)`, which takes its time, beside the loop."""
-    env = await _session()
+    env = await desktop()
     path = Path(env.get("XDG_RUNTIME_DIR", "/")) / env.get("WAYLAND_DISPLAY", "wayland-0")
 
-    def run():
+    def use():
         with Pointer(path) as pointer:
             work(pointer)
 
-    await asyncio.to_thread(run)
+    await asyncio.to_thread(use)
 
 
 async def write(text: str):
     # The pause lets the program take in the keyboard that has just appeared.
     seconds = SECONDS + len(text) / 50
-    await _run("wtype", "-s", "100", "-d", "4", "--", text, env=await _session(), seconds=seconds)
+    await run("wtype", "-s", "100", "-d", "4", "--", text, env=await desktop(), seconds=seconds)
 
 
 def chord(keys: str) -> list[str]:
@@ -165,4 +165,4 @@ def chord(keys: str) -> list[str]:
 
 
 async def press(keys: str):
-    await _run("wtype", "-s", "100", *chord(keys), env=await _session())
+    await run("wtype", "-s", "100", *chord(keys), env=await desktop())

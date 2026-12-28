@@ -22,7 +22,7 @@
       "voice.onnx.json" = "${voice}/pl_PL-meski_wg_glos-medium.onnx.json";
     };
 
-  mkPython = pkgs: pkgs.python3.withPackages (p: [p.claude-agent-sdk p.numpy p.onnxruntime p.pathvalidate p.sherpa-onnx]);
+  mkPython = pkgs: pkgs.python3.withPackages (p: [p.claude-agent-sdk p.dbus-fast p.numpy p.onnxruntime p.pathvalidate p.sherpa-onnx]);
   # Piper is packaged as a program only. Its module is taken from there, because
   # turning it into a library would compile it again.
   piperPath = pkgs: "${pkgs.piper-tts}/${pkgs.python3.sitePackages}";
@@ -43,6 +43,49 @@
       };
       text = ''exec ${mkPython pkgs}/bin/python3 -m voice "$@"'';
     };
+
+  # Runs a test of tests/ inside a sway that shows nowhere.
+  inSway = pkgs: {
+    name,
+    script,
+    config,
+    outputs ? 1,
+    tools ? [],
+    start ? "",
+  }:
+    pkgs.runCommand name {
+      nativeBuildInputs = [(mkPython pkgs) pkgs.sway-unwrapped pkgs.wev pkgs.wtype] ++ tools;
+      config = pkgs.writeText "sway.conf" ''
+        ${config}
+        default_border none
+        exec python3 ${source}/tests/${script} > /build/result 2>&1
+      '';
+      # wev labels its window in a font of the system.
+      FONTCONFIG_FILE = pkgs.makeFontsConf {fontDirectories = [];};
+      XDG_DATA_DIRS = "${pkgs.at-spi2-core}/share";
+    } ''
+      export HOME=$PWD PYTHONPATH=${source} XDG_RUNTIME_DIR=/build/run
+      mkdir -m 700 $XDG_RUNTIME_DIR
+      WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=${toString outputs} WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+        timeout 90 ${start} sway -c $config > sway.log 2>&1 || true
+      cat /build/result || cat sway.log
+      test -e $XDG_RUNTIME_DIR/passed
+      touch $out
+    '';
+
+  # The program that windows_in_sway.py uses.
+  mkForm = pkgs:
+    pkgs.stdenvNoCC.mkDerivation {
+      name = "form";
+      nativeBuildInputs = [pkgs.wrapGAppsHook3 pkgs.gobject-introspection];
+      buildInputs = [pkgs.gtk3 (pkgs.python3.withPackages (p: [p.pygobject3]))];
+      dontUnpack = true;
+      installPhase = ''
+        mkdir -p $out/bin
+        { echo "#!/usr/bin/env python3"; cat ${./tests/form_in_gtk.py}; } > $out/bin/form
+        chmod +x $out/bin/form
+      '';
+    };
 in {
   flake.menuEntries.voice = {
     pkgs,
@@ -54,6 +97,9 @@ in {
       command = ''${lib.getExe pkgs.libnotify} "Hej Claude" "$(voice toggle 2>&1)"'';
     }
   ];
+
+  # The bus through which it uses open windows without the mouse.
+  flake.modules.nixos.voice.services.gnome.at-spi2-core.enable = true;
 
   flake.modules.homeManager.voice = {pkgs, ...}: {
     home.packages = [(mkVoice pkgs)];
@@ -118,25 +164,24 @@ in {
     '';
 
     # Clicks, scrolls and types on two monitors, in a sway that shows nowhere.
-    checks.voice-hands =
-      pkgs.runCommand "voice-hands" {
-        nativeBuildInputs = [(mkPython pkgs) pkgs.sway-unwrapped pkgs.wev pkgs.wtype];
-        config = pkgs.writeText "sway.conf" ''
-          output HEADLESS-1 resolution 1920x1080 position 0 0 scale 1.5
-          output HEADLESS-2 resolution 1920x1080 position 1280 100 transform 90
-          default_border none
-          exec python3 ${source}/tests/hands_in_sway.py > /build/result 2>&1
-        '';
-        # wev labels its window in a font of the system.
-        FONTCONFIG_FILE = pkgs.makeFontsConf {fontDirectories = [];};
-      } ''
-        export HOME=$PWD PYTHONPATH=${source} XDG_RUNTIME_DIR=/build/run
-        mkdir -m 700 $XDG_RUNTIME_DIR
-        WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
-          timeout 90 sway -c $config > sway.log 2>&1 || true
-        cat /build/result || cat sway.log
-        test -e $XDG_RUNTIME_DIR/passed
-        touch $out
+    checks.voice-hands = inSway pkgs {
+      name = "voice-hands";
+      outputs = 2;
+      script = "hands_in_sway.py";
+      config = ''
+        output HEADLESS-1 resolution 1920x1080 position 0 0 scale 1.5
+        output HEADLESS-2 resolution 1920x1080 position 1280 100 transform 90
       '';
+    };
+
+    # Uses a window while the user's mouse and focus stay in another one.
+    checks.voice-windows = inSway pkgs {
+      name = "voice-windows";
+      script = "windows_in_sway.py";
+      config = "output HEADLESS-1 resolution 1280x720";
+      tools = [pkgs.dbus pkgs.grim (mkForm pkgs)];
+      # Without a bus of the machine, as in the build sandbox.
+      start = "dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf --";
+    };
   };
 }

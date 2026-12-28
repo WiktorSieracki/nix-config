@@ -82,6 +82,41 @@ is why its task is read aloud up to 600 characters. Any form of the command the
 gate does not know is read as it is. `t3 thread list --json` is too long for one
 tool result, and Claude then asks to read a file; the plain list fits.
 
+## 2026-12-28 — working beside the user
+
+Claude must not take the mouse, the keyboard or the focus. What was looked at:
+
+| Way | Verdict |
+| --- | --- |
+| a second seat in niri | niri 26.04 has exactly one; no second cursor without patching it |
+| AT-SPI (`windows.py`) | used: the program itself does what its button does |
+| a hidden desktop (`agent-workspace-linux`) | used for what does not need the user's windows |
+| the browser's debugging port | not used: any program of the user could then steer the browser |
+| `cua-driver` | not used: some of its calls fall back to the real mouse without saying so |
+
+`windows`, `window_read` and `window_act` talk to the accessibility bus only, so
+they cannot reach the mouse. `mouse` and `keyboard` stay for the rest and refuse
+without `user_agreed`. The check `voice-windows` presses and types in one window on
+a hidden sway while the user's window has the mouse: it gets no event, keeps the
+focus, and its half of the screen, cursor included, stays the same to the pixel.
+
+- Electron shows its contents only with `--force-renderer-accessibility`; T3 Code
+  has it. `=basic` is not enough: presses report success and do nothing.
+- Electron offers no way to fill in a field (`EditableText` is missing). Firefox and
+  GTK do. In T3 Code a message goes through `t3 thread send`.
+- What opens only on hover does not open this way.
+- Spotify, Minecraft and Modrinth show nothing on the bus.
+- `GetActions` returns translated or empty names; `GetName` has the real ones.
+  Firefox gives nearly every box a "click", so boxes without a name are left out.
+- An element that has changed since it was read is not pressed. Passwords are never
+  read out of their field.
+- niri focuses a window that opens. If a press opened one, the user's window gets
+  the focus back; for a moment it is gone.
+
+Tried on desktopNixos with a simulated voice: "press the button, type into the
+field, tick the box" in a Firefox behind the user's window took 8 s to the answer,
+and niri reported no focus change to it.
+
 ## 2026-12-28 — mouse and keyboard
 
 `mouse` and `keyboard` beside `screenshot`: `pointer.py` (zwlr_virtual_pointer_v1)

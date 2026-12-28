@@ -20,7 +20,7 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import StreamEvent
 
-from . import screen
+from . import screen, windows
 from .conversation import CONFIRM_SECONDS, Ask, Failed, Sentence, TurnDone
 from .gate import Verdict, decide, describe
 from .text import Sentences
@@ -58,26 +58,31 @@ see no screen, so everything they need has to be in your words.
 - The to-do list is Todoist, through the `td` command: `td today`,
   `td task list`, `td task add`. Run one plain command at a time, without pipes.
 
-## Using the mouse and keyboard
+## Doing something in a window
 
-`mouse` and `keyboard` work on the user's real desktop. Use them when the user asks
-for something in a window; what a command can do, do with the command.
+The user goes on working while you do things. Never disturb their mouse, keyboard or
+the window they are in. What a command can do, do with the command. Otherwise:
 
-- Take a screenshot first. Each action returns a new picture; take the next
-  position from the newest one, and check there that the last step worked.
-- Click in a window before you type into it.
-- Click a button that buys, spends, uses up, sends, deletes or confirms something
-  only when the user asked for exactly that. To read about it, stop before it: open
-  the details, hover, and leave a dialog with escape or its cancel button.
-- The desktop is niri. `niri msg -j windows` lists the windows, and `niri msg action
-  focus-window --id <id>` brings one to the front, also from another workspace. The
-  shortcuts of niri itself do not work through `keyboard`; use `niri msg action`.
-- Click what the user asks you to click. When a click shows nothing, the details may
-  have been open because the mouse already rested there, and the click closed them:
-  click once more, or `move` away and back.
-- The user shares the mouse with you. If a window or the mouse moved by itself, that
-  was them: look again and repeat the step. Never move, close or rearrange a window
-  they did not ask about; bringing the one you need to the front is enough.
+1. In a window that is open, use `windows`, `window_read` and `window_act`. They
+   press buttons and fill in fields without the mouse, also in windows that lie
+   behind others. Read the window, act on an element by its number, and check in the
+   answer that it worked. `find` narrows a long window down.
+2. What does not need the user's own open window, such as looking something up on a
+   page that needs clicking, do on your hidden desktop, which has a mouse and
+   keyboard of its own: the tools of `hidden_desktop`, found with ToolSearch. Start
+   it with `workspace_start`, stop it with `workspace_stop` when done. It has none of
+   the user's logins.
+3. `mouse` and `keyboard` take the user's real mouse and focus away. Use them only
+   when the user has said for this task that you may. When nothing else works, say
+   why in one sentence and ask whether you may take the mouse for a moment.
+
+- Press what buys, spends, uses up, sends, deletes or confirms something only when
+  the user asked for exactly that. To read about it, stop before it.
+- Never focus, move, close or rearrange a window the user did not ask about.
+- With the real mouse: take a screenshot first, take each position from the newest
+  picture, and click in a window before you type into it. `niri msg action
+  focus-window --id <id>` brings a window to the front. The user shares the mouse
+  with you: if something moved by itself, look again.
 - Say what you see or did in words, never positions.
 
 ## Threads in T3 Code
@@ -191,7 +196,11 @@ class Session:
             # and the time to answer.
             "PreToolUse": [HookMatcher(hooks=[self.gate], timeout=CONFIRM_SECONDS + 600)]
         }
-        options.mcp_servers = {"voice": create_sdk_mcp_server("voice", tools=self.tools())}
+        self.windows = windows.Windows()
+        options.mcp_servers = {
+            **options.mcp_servers,
+            "voice": create_sdk_mcp_server("voice", tools=self.tools()),
+        }
         self.task = asyncio.create_task(self.run())
 
     def tools(self) -> list:
@@ -247,12 +256,51 @@ class Session:
                 content += text(f"Saved as {path}")["content"]
             return content
 
+        @tool("windows", "List the open windows: id, program, title.", form())
+        @careful
+        async def window_list(args):
+            return text(windows.listed(await windows.windows()))["content"]
+
+        window = {"type": "string", "description": "Its id, or a part of its title or program."}
+
+        @tool(
+            "window_read",
+            "Read what is in an open window, also one behind others. Does not disturb the user."
+            " What can be used has a number.",
+            form("window", window=window, find={"type": "string", "description": "Only lines with this text."}),
+        )
+        @careful
+        async def window_read(args):
+            return text(await self.windows.read(await windows.choose(args["window"]), args.get("find", "")))["content"]
+
+        @tool(
+            "window_act",
+            "Press an element of a window, replace the text of a field, or scroll to an element, without"
+            " the user's mouse, keyboard or focus. Returns what is new in the window.",
+            form(
+                "element action",
+                element={**whole, "description": "Its number from window_read."},
+                action={"enum": ["press", "type", "scroll"]},
+                text={"type": "string", "description": "For type: what the field then holds."},
+            ),
+        )
+        @careful
+        async def window_act(args):
+            return text(await self.windows.act(int(args["element"]), args["action"], args.get("text", "")))["content"]
+
+        agreed = {**flag, "description": "The user said for this task that you may take their mouse and keyboard."}
+
+        def allowed(args):
+            if args.get("user_agreed") is not True:
+                raise ValueError("this takes the user's mouse and focus away; use window_act, or ask them first")
+
         @tool(
             "mouse",
-            "Move the mouse, click, drag or scroll at a position in the latest picture of that monitor."
+            "Takes the user's real mouse: move, click, drag or scroll at a position in the latest picture of that monitor."
             " Returns a new picture.",
             form(
-                "action monitor x y",
+                "action monitor x y user_agreed",
+                user_agreed=agreed,
                 action={"enum": ["move", "click", "double_click", "right_click", "middle_click", "drag", "scroll"]},
                 monitor={**which, "description": "Its name, left or right."},
                 x=whole,
@@ -265,6 +313,7 @@ class Session:
         )
         @careful
         async def mouse(args):
+            allowed(args)
             action, monitor = args["action"], await screen.choose(args["monitor"])
             places = [monitor.on_desktop(args["x"], args["y"])]
             if action == "drag":
@@ -285,14 +334,18 @@ class Session:
 
         @tool(
             "keyboard",
-            "Type text, or press one key or chord, in the window in use. Returns a new picture.",
+            "Takes the user's real keyboard: type text, or press one key or chord, in the window in use."
+            " Returns a new picture.",
             form(
+                "user_agreed",
+                user_agreed=agreed,
                 text={"type": "string", "description": "Typed as it is; a line break is Enter."},
                 keys={"type": "string", "description": "Such as enter, esc, pagedown, ctrl+shift+t."},
             ),
         )
         @careful
         async def keyboard(args):
+            allowed(args)
             if bool(args.get("text")) == bool(args.get("keys")):
                 raise ValueError("give either text or keys")
             await (screen.write(args["text"]) if args.get("text") else screen.press(args["keys"]))
@@ -308,7 +361,7 @@ class Session:
             self.chosen.write_text(args["model"])
             return text(f"From the next answer on: {args['model']}")
 
-        return [screenshot, mouse, keyboard, use_model]
+        return [screenshot, window_list, window_read, window_act, mouse, keyboard, use_model]
 
     async def choose_model(self):
         """The one picked last. If it is gone, the default one still answers."""
@@ -458,6 +511,7 @@ class Session:
         self.task.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await self.task
+        self.windows.close()
 
 
 def options(home: Path, model: str, resume: str | None = None, asks: bool = False) -> ClaudeAgentOptions:
@@ -465,7 +519,14 @@ def options(home: Path, model: str, resume: str | None = None, asks: bool = Fals
     brain = home / "Projects/second-brain"
     instructions = home / ".claude/CLAUDE.md"
     own = instructions.read_text() if instructions.is_file() else ""
+    # A desktop that shows nowhere, with its own mouse. Its state is in the bar.
+    servers = {}
+    if hidden := shutil.which("agent-workspace-linux"):
+        servers["hidden_desktop"] = {"command": hidden, "args": ["mcp", "--headless"]}
+        if browser := shutil.which("brave"):
+            servers["hidden_desktop"]["env"] = {"BROWSER_BIN": browser}
     return ClaudeAgentOptions(
+        mcp_servers=servers,
         cli_path=shutil.which("claude"),
         model=model,
         cwd=brain if brain.is_dir() else home,

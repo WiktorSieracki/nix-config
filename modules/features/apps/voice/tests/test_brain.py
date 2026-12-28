@@ -8,7 +8,7 @@ from unittest import mock
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, SystemMessage
 from claude_agent_sdk.types import StreamEvent
 
-from voice import screen
+from voice import screen, windows
 from voice.brain import ERRORS, NO_CONNECTION, TROUBLE, Memory, Session, options
 from voice.conversation import Ask, Failed, Sentence, TurnDone
 from voice.screen import Monitor
@@ -252,18 +252,18 @@ class Brain(unittest.IsolatedAsyncioTestCase):
     async def test_mouse(self):
         self.start([])
         done = self.desk()
-        seen = await self.tool("mouse", action="click", monitor="right", x=720, y=405)
+        seen = await self.tool("mouse", action="click", monitor="right", x=720, y=405, user_agreed=True)
         self.assertIn("HDMI-A-2", seen["content"][1]["text"])
         (move, x, y), click = done
         self.assertEqual((move, round(x, 2), round(y, 2), click), ("move", 0.75, 0.5, ("click", "left", 1)))
         done.clear()
-        await self.tool("mouse", action="double_click", monitor="left", x=1, y=1)
-        await self.tool("mouse", action="right_click", monitor="left", x=1, y=1)
-        await self.tool("mouse", action="scroll", monitor="left", x=1, y=1, direction="up", notches=99)
+        await self.tool("mouse", action="double_click", monitor="left", x=1, y=1, user_agreed=True)
+        await self.tool("mouse", action="right_click", monitor="left", x=1, y=1, user_agreed=True)
+        await self.tool("mouse", action="scroll", monitor="left", x=1, y=1, direction="up", notches=99, user_agreed=True)
         self.assertEqual(done[1::2], [("click", "left", 2), ("click", "right", 1), ("scroll", "up", 30)])
         done.clear()
-        await self.tool("mouse", action="move", monitor="left", x=1, y=1)
-        await self.tool("mouse", action="drag", monitor="left", x=0, y=0, to_x=1439, to_y=809)
+        await self.tool("mouse", action="move", monitor="left", x=1, y=1, user_agreed=True)
+        await self.tool("mouse", action="drag", monitor="left", x=0, y=0, to_x=1439, to_y=809, user_agreed=True)
         self.assertEqual([what for what, *_ in done], ["move", "drag"])
 
     async def test_mouse_does_nothing_outside_the_picture_or_without_a_place(self):
@@ -274,18 +274,58 @@ class Brain(unittest.IsolatedAsyncioTestCase):
             dict(monitor="third", x=0, y=0),
             dict(monitor="right", x=0),
         ):
-            self.assertTrue((await self.tool("mouse", action="click", **wrong))["is_error"])
-        self.assertTrue((await self.tool("mouse", action="drag", monitor="left", x=0, y=0))["is_error"])
+            self.assertTrue((await self.tool("mouse", action="click", **wrong, user_agreed=True))["is_error"])
+        self.assertTrue((await self.tool("mouse", action="drag", monitor="left", x=0, y=0, user_agreed=True))["is_error"])
         self.assertEqual(done, [])
+
+    async def test_the_real_mouse_and_keyboard_only_with_the_users_word(self):
+        self.start([])
+        done = self.desk()
+        for name, args in (("mouse", dict(action="click", monitor="left", x=1, y=1)), ("keyboard", dict(text="a"))):
+            for word in ({}, {"user_agreed": False}, {"user_agreed": "yes"}):
+                refused = await self.tool(name, **args, **word)
+                self.assertTrue(refused["is_error"])
+                self.assertIn("ask them", refused["content"][0]["text"])
+        self.assertEqual(done, [])
+
+    async def test_windows(self):
+        self.start([])
+        known = [windows.Window(4, "Notes", "editor", 7, True)]
+
+        async def act(*args):
+            return str(args)
+
+        async def read(window, find):
+            return f"{window.title} {find}"
+
+        with mock.patch.object(windows, "windows", mock.AsyncMock(return_value=known)):
+            self.session.windows.act, self.session.windows.read = act, read
+            self.assertEqual((await self.tool("windows"))["content"][0]["text"], "4: editor: Notes (in use)")
+            self.assertEqual((await self.tool("window_read", window="note"))["content"][0]["text"], "Notes ")
+            self.assertTrue((await self.tool("window_read", window="mail"))["is_error"])
+            done = await self.tool("window_act", element=3, action="type", text="x")
+            self.assertEqual(done["content"][0]["text"], "(3, 'type', 'x')")
+
+    def test_the_hidden_desktop_comes_along_when_it_is_installed(self):
+        with mock.patch.dict(os.environ, PATH=str(self.tmp)):
+            self.assertEqual(options(self.tmp, "sonnet").mcp_servers, {})
+        program = self.tmp / "agent-workspace-linux"
+        program.write_text("#!/bin/sh\n")
+        program.chmod(0o755)
+        (self.tmp / "brave").symlink_to(program)
+        with mock.patch.dict(os.environ, PATH=str(self.tmp)):
+            opts = options(self.tmp, "sonnet")
+        server = opts.mcp_servers["hidden_desktop"]
+        self.assertEqual((server["command"], server["env"]["BROWSER_BIN"]), (str(program), str(self.tmp / "brave")))
 
     async def test_keyboard(self):
         self.start([])
         done = self.desk()
-        await self.tool("keyboard", text="zażółć")
-        await self.tool("keyboard", keys="ctrl+t")
+        await self.tool("keyboard", text="zażółć", user_agreed=True)
+        await self.tool("keyboard", keys="ctrl+t", user_agreed=True)
         self.assertEqual(done, [("write", "zażółć"), ("press", "ctrl+t")])
-        self.assertTrue((await self.tool("keyboard"))["is_error"])
-        self.assertTrue((await self.tool("keyboard", text="a", keys="b"))["is_error"])
+        self.assertTrue((await self.tool("keyboard", user_agreed=True))["is_error"])
+        self.assertTrue((await self.tool("keyboard", text="a", keys="b", user_agreed=True))["is_error"])
 
     async def test_without_questions_everything_runs_until_stop(self):
         self.start([])
