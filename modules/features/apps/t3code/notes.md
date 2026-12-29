@@ -865,6 +865,16 @@ the old output was left to compare. Before taking the new hash, the fetched stor
 was checked: all 1721 packages in its index have a sha512 that upstream's
 `pnpm-lock.yaml` lists, and all 85067 files match the hash in their name.
 
+## 2026-12-29 — nixpkgs prunes too, less than we do
+
+nixpkgs' recipe is at 0.1.17 now and rewritten. Its `installPhase` deletes
+`node_modules` and runs `pnpm install --prod`, after our prune in `preInstall`,
+so everything the bundles already inline came back: 637 MB. `t3codeUnwrappedFor`
+cuts those lines out of `installPhase`; an assertion fails the evaluation when
+nixpkgs changes them. nixpkgs also points previews at its own chromium
+(`T3CODE_BROWSER_PATH`). We pass `browser = null`, because the unit runs its own
+Chrome.
+
 ## 2026-12-25 — only the runtime is installed (`prune-runtime.mjs`)
 
 nixpkgs' `installPhase` copies the whole monorepo's `node_modules`: 2.6 GB, of

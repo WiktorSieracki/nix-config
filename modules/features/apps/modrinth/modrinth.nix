@@ -27,7 +27,28 @@
       libxrender
       dbus
     ];
-    modrinth-app = pkgs.modrinth-app.overrideAttrs (old: {
+    # turbo (only a build tool here) uses `box` patterns, which rustc 1.100
+    # removed. Same rewrite as upstream's, not released yet:
+    # https://github.com/vercel/turborepo/pull/14365
+    # `--replace-fail` stops the build once nixpkgs has it; drop this then.
+    turbo-unwrapped = pkgs.turbo-unwrapped.overrideAttrs (old: {
+      postPatch =
+        (old.postPatch or "")
+        + ''
+          substituteInPlace crates/turborepo-{cache,lsp}/src/lib.rs \
+            --replace-fail '#![feature(box_patterns)]' '#![feature(deref_patterns)]'
+          substituteInPlace crates/turborepo-cache/src/multiplexer.rs \
+            --replace-fail 'box turborepo_api_client::Error::CacheDisabled { .. }' \
+              'deref!(turborepo_api_client::Error::CacheDisabled { .. })'
+          substituteInPlace crates/turborepo-lsp/src/lib.rs \
+            --replace-fail 'box DaemonError::VersionMismatch(message)' \
+              'deref!(DaemonError::VersionMismatch(message))'
+        '';
+    });
+    modrinth-app-unwrapped = pkgs.modrinth-app-unwrapped.override {
+      turbo = pkgs.turbo.override {inherit turbo-unwrapped;};
+    };
+    modrinth-app = (pkgs.modrinth-app.override {inherit modrinth-app-unwrapped;}).overrideAttrs (old: {
       runtimeDependencies = old.runtimeDependencies + ":" + lib.makeLibraryPath gameLibs;
     });
     # The UI is a Tauri (WebKitGTK) app; on NVIDIA + Wayland its DMA-BUF

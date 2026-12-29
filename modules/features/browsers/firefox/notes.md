@@ -34,3 +34,7 @@ knob that gates the button screen, and isn't. Rewriting a profile's `recovery.js
 with `recentCrashes: 4` and `session.state: "running"` (fallback `recovery.baklz4`
 deleted, a marker URL proving Firefox read the rewritten file) still auto-restored on
 Firefox 155. Raising that pref would be cargo cult.
+
+**2026-12-29** — `pywalfox-native` failed in `pythonMetadataCheckPhase` ("No package metadata was found").
+nixpkgs now compares a Python package's `pname` with the project name in its metadata, and upstream's is `pywalfox`.
+`firefox.nix` overrides the `pname`; drop it once nixpkgs fixes the package (tracked in NixOS/nixpkgs#608011).

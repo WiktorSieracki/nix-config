@@ -146,6 +146,19 @@
         + ''
           node ${./prune-runtime.mjs} .
         '';
+      # nixpkgs starts its install by replacing node_modules with a production
+      # install, which would undo the prune: it brings back every package the
+      # bundles already contain (637 MB instead of about 400).
+      installPhase = let
+        reinstall = ''
+          rm -rf node_modules apps/{server,desktop}/node_modules
+          pnpm install --offline --prod --ignore-scripts --frozen-lockfile \
+            --filter t3 --filter @t3tools/desktop
+        '';
+      in
+        assert pkgs.lib.assertMsg (pkgs.lib.hasInfix reinstall old.installPhase)
+        "t3code: nixpkgs changed how it installs node_modules; check the prune";
+          builtins.replaceStrings [reinstall] [""] old.installPhase;
       postFixup =
         (old.postFixup or "")
         + ''
@@ -175,6 +188,9 @@
       enableClaude = true;
       claude-code = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.claude-code;
       enableCodex = false;
+      # The unit brings its own Chrome (`browserDisplay`); without this the
+      # wrapper pulls nixpkgs' chromium into every closure.
+      browser = null;
     };
   in
     # nixpkgs' `symlinkJoin` only means to wrap `bin/`, but it mirrors the whole
