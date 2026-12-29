@@ -27,17 +27,6 @@
   # `security.pki` adds — is what the provider sees. See notes.md.
   caBundle = "/etc/ssl/certs/ca-certificates.crt";
 
-  # nixpkgs trails upstream's stable tags, so the version is pinned here: only
-  # `src` and the pnpm dependency hash change, the rest of nixpkgs' recipe is
-  # reused as-is. The resource-monitor sidecar inherits `src` from this
-  # derivation; its vendored crates are pinned by `resourceMonitorCargoHash`,
-  # which changes only when `native/resource-monitor/Cargo.lock` does. Drop
-  # the pin once nixpkgs catches up (notes.md, "Updating").
-  version = "0.1.17";
-  srcHash = "sha256-S9Rq49GulW3bryT66IfT1wvAtw5zswnT8JvfPwgxazM=";
-  pnpmDepsHash = "sha256-RZpG/aJnwXKmZyJvi1EUPCh+hmWuQ8GDNKpDD90yekA=";
-  resourceMonitorCargoHash = "sha256-QartZALjE2BxgfKcV3CJjtG6oSNE/Vcbz2ESx1UrRbk=";
-
   # Electron on Linux keeps the app's safeStorage key in the keyring under the
   # `productName` of the app's package.json, and upstream renames it with every
   # release stage ("T3 Code (Alpha)" → "T3 Code (Beta)" in 0.1.0). After a
@@ -63,33 +52,11 @@
   # Bitwarden, force-installed into that Chrome by policy (notes.md).
   bitwardenExtensionId = "nngceckbapebfimnlniiiahkandclblb";
 
-  # Since 0.0.44 node-pty (1.2.0-beta) ships a linux-x64 prebuild, so the
-  # package's `pnpm rebuild` no longer compiles `pty.node` from source — and with
-  # `dontPatchELF` nothing points the prebuilt at a libstdc++. nodejs links one
-  # anyway, but the app's backend runs under Electron, which does not: it died
-  # with NodePtyModuleLoadError and the app never opened a window (2026-10-08).
-  # Only this one file gets the rpath; the rest of the vendored tree stays
-  # untouched, as upstream intends. Drop this once nixpkgs patches it.
-  # The same hook pins the app's productName; see `keyringName`.
+  # nixpkgs' build with our patches. The version is nixpkgs' own, so a flake
+  # update moves it; the patches below fail the build when they no longer fit
+  # (notes.md, "Updating").
   t3codeUnwrappedFor = pkgs:
-    pkgs.t3code.unwrapped.overrideAttrs (finalAttrs: old: {
-      inherit version;
-      src = old.src.override {
-        tag = "v${version}";
-        hash = srcHash;
-      };
-      # pnpm < 12.20 misses the lockfile's undici catalog override in a frozen
-      # install (ERR_PNPM_OUTDATED_LOCKFILE); nixpkgs master pins it the same way.
-      prePnpmInstall = ''
-        substituteInPlace apps/server/package.json \
-          --replace-fail '"undici": "catalog:"' '"undici": "8.12.4"'
-      '';
-      pnpmDeps = pkgs.fetchPnpmDeps {
-        inherit (finalAttrs) pname version src pnpmWorkspaces prePnpmInstall;
-        pnpm = pkgs.pnpm_12;
-        fetcherVersion = 4;
-        hash = pnpmDepsHash;
-      };
+    pkgs.t3code.unwrapped.overrideAttrs (old: {
       # Runs `T3CODE_SERVER_BROWSER_EXECUTABLE`, when set, headed in place of
       # the headless shell, with extensions and sync left on. See `browserDisplay`.
       #
@@ -106,38 +73,26 @@
           ./server-browser-extension-windows.patch
           ./open-local-editor.patch
         ];
-      # Upstream moved to pnpm 12 (`packageManager`); nixpkgs' recipe still
-      # builds with pnpm 11, which must match the pnpm the deps were fetched with.
-      nativeBuildInputs =
-        map (p:
-          if (p.pname or null) == "pnpm"
-          then pkgs.pnpm_12
-          else p)
-        old.nativeBuildInputs
-        ++ [pkgs.patchelf pkgs.jq];
       # The server's browser streams every tab it hosts (all agent tabs) to the
       # client as JPEG frames. The client never asks for a quality, so the
       # server's default of 70 — 50 while scrolling — is what you see: soft text
       # and ringing around edges (upstream #16578, closed without a setting).
       # Recordings already use 90. Raise both; the stream runs over loopback or
       # the tailnet, where the extra bytes don't matter. See notes.md.
-      #
-      # nixpkgs' own `postPatch` is replaced, not extended: its vite-host and
-      # SPDX-copy steps target 0.0.44 and fail on 0.1.17, where upstream already
-      # binds 127.0.0.1 and checks the SPDX templates in (nixpkgs master dropped
-      # them too).
-      postPatch = ''
-        substituteInPlace apps/server/src/preview/ServerBrowserStream.ts \
-          --replace-fail 'const DEFAULT_QUALITY = 70;' 'const DEFAULT_QUALITY = ${toString streamQuality};'
-        substituteInPlace apps/server/src/preview/ServerBrowser.ts \
-          --replace-fail 'const SCREENCAST_MOTION_QUALITY = 50;' 'const SCREENCAST_MOTION_QUALITY = ${toString streamMotionQuality};'
-        # On every start the app writes its own `com.t3tools.T3Code.desktop`
-        # (the t3code:// handler), without an icon unless Electron says it is
-        # packaged, which it never is here. That name is also the window's
-        # app_id, so the taskbar picks this entry over ours and showed a "?".
-        substituteInPlace apps/desktop/src/app/DesktopLinuxUrlHandler.ts \
-          --replace-fail '...(input.iconPath === undefined ? [] :' '...(input.iconPath === undefined ? ["Icon=t3code"] :'
-      '';
+      postPatch =
+        (old.postPatch or "")
+        + ''
+          substituteInPlace apps/server/src/preview/ServerBrowserStream.ts \
+            --replace-fail 'const DEFAULT_QUALITY = 70;' 'const DEFAULT_QUALITY = ${toString streamQuality};'
+          substituteInPlace apps/server/src/preview/ServerBrowser.ts \
+            --replace-fail 'const SCREENCAST_MOTION_QUALITY = 50;' 'const SCREENCAST_MOTION_QUALITY = ${toString streamMotionQuality};'
+          # On every start the app writes its own `com.t3tools.T3Code.desktop`
+          # (the t3code:// handler), without an icon unless Electron says it is
+          # packaged, which it never is here. That name is also the window's
+          # app_id, so the taskbar picks this entry over ours and showed a "?".
+          substituteInPlace apps/desktop/src/app/DesktopLinuxUrlHandler.ts \
+            --replace-fail '...(input.iconPath === undefined ? [] :' '...(input.iconPath === undefined ? ["Icon=t3code"] :'
+        '';
       # nixpkgs installs the whole monorepo's node_modules, build tools
       # included. Everything after this hook, the shell completions `t3` prints
       # for itself among it, already runs on the pruned tree (notes.md).
@@ -162,9 +117,7 @@
       postFixup =
         (old.postFixup or "")
         + ''
-          find "$out"/libexec/t3code -path '*/node-pty/prebuilds/linux-*/pty.node' \
-            -exec patchelf --add-rpath ${pkgs.lib.getLib pkgs.stdenv.cc.cc}/lib {} +
-
+          # Keeps the app's keyring entry; see `keyringName`.
           pj="$out"/libexec/t3code/apps/desktop/package.json
           jq --arg name ${pkgs.lib.escapeShellArg keyringName} '.productName = $name' "$pj" > "$pj.tmp"
           mv "$pj.tmp" "$pj"
@@ -175,16 +128,6 @@
     unwrapped = t3codeUnwrappedFor pkgs;
     full = pkgs.t3code.override {
       t3code-unwrapped = unwrapped;
-      # nixpkgs' recipe reads `args.cargoHash`, so an `overrideAttrs` on the
-      # hash alone is ignored; the vendor derivation itself is replaced.
-      t3code-resource-monitor = pkgs.t3code.resourceMonitor.overrideAttrs (finalAttrs: _: {
-        inherit version;
-        inherit (unwrapped) src;
-        cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
-          inherit (finalAttrs) pname version src sourceRoot;
-          hash = resourceMonitorCargoHash;
-        };
-      });
       enableClaude = true;
       claude-code = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.claude-code;
       enableCodex = false;
