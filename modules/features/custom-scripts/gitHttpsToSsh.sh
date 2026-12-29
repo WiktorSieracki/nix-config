@@ -1,16 +1,24 @@
 #!/bin/bash
 
-remote=$(git remote -v)
-remote_list=($remote)
+# Rewrites the https remotes of the current repository to ssh:
+# https://[user[:token]@]host/path -> git@host:path
 
-for ((i=0; i<${#remote_list[@]}; i+=3)); do
-  name=${remote_list[i]}
-  url=${remote_list[i+1]}
+remotes=$(git remote) || exit
 
-  if [[ $url == https://* ]]; then
-    ssh_url=$(echo $url | sed -e 's/^https:\/\/\(.*\)\/\(.*\)$/git@\1:\2/')
-    ssh_url=$(echo $ssh_url | sed -e 's/\(.*\)\/\(.*\):\(.*\)$/\1:\2\/\3/')
-    git remote set-url $name $ssh_url
-    echo "Updated $name from $url to $ssh_url"
+while IFS= read -r name; do
+  url=$(git remote get-url "$name") || continue
+  [[ $url == https://*/* ]] || continue
+
+  address=${url#https://}
+  path=${address#*/}
+  host=${address%%/*}
+  host=${host##*@} # credentials are neither kept nor printed
+
+  if [[ $host == *:* ]]; then
+    echo "Skipped $name: the ssh port of $host is not known"
+    continue
   fi
-done
+
+  git remote set-url "$name" "git@$host:$path" &&
+    echo "Updated $name from https://$host/$path to git@$host:$path"
+done < <(printf '%s' "${remotes:+$remotes$'\n'}")

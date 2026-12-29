@@ -102,10 +102,11 @@
       ];
     }
     {
-      name = "Sound";
+      name = "Sound and brightness";
       rows = [
         (row ["XF86AudioRaiseVolume" "XF86AudioLowerVolume" "XF86AudioMute"] "Volume keys" "Volume and mute")
         (row ["XF86AudioPlay" "XF86AudioPause" "XF86AudioNext" "XF86AudioPrev"] "Media keys" "Play/pause, next, previous")
+        (row ["XF86MonBrightnessUp" "XF86MonBrightnessDown"] "Brightness keys" "Screen brightness (laptop)")
         (row ["XF86AudioMicMute"] "Mic key" "Mute the microphone")
         (row ["XF86Tools"] "Mouse button 7" "Mute the microphone")
         (row ["XF86Launch5"] "Mouse button 6" "Deafen")

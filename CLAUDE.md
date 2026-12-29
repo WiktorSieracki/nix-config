@@ -211,9 +211,11 @@ key.
 
 ## Weekly updates
 
-Every Monday `update-flake-lock.yaml` opens a PR with a new `flake.lock` and runs
-the full feature tests on it. Every Tuesday a T3 Code scheduled task on the VPS
-follows `.claude/skills/weekly-update/SKILL.md`: it repairs that PR, bumps the
+Every Monday `update-flake-lock.yaml` opens a PR with a new `flake.lock` and
+runs the full feature tests on it. A dispatched run reports its verdict on the
+PR as the commit status `Feature tests (dispatched)`, and a red update opens one
+tracking issue. Every Tuesday a T3 Code scheduled task on the VPS follows
+`.claude/skills/weekly-update/SKILL.md`: it repairs that PR, bumps the
 hand-pinned packages of enabled features, merges what is green and leaves a
 Todoist task to switch the desktop and the laptop. It never switches a host.
 
@@ -221,7 +223,7 @@ Todoist task to switch the desktop and the laptop. It never switches a host.
 
 Secrets live in `secrets.yaml` (SOPS-encrypted). Decryption key is `/home/wiktor/.ssh/id_ed25519` (`sops.age.sshKeyPaths` in `modules/features/sops/sops.nix`; `.sops.yaml` only lists the recipients each file is encrypted to). Modules access secrets via `sops.secrets.<name>` and `sops.templates.*`. Eval or activation failures related to sops are typically key/setup issues, not module syntax errors.
 
-`vpsNixos` is the exception: it never sees `secrets.yaml` or wiktor's key. It reads only `secrets-vps.yaml` (encrypted to both wiktor and the VPS in `.sops.yaml`) and decrypts with its own ssh host key, `/etc/ssh/ssh_host_ed25519_key` (`modules/hosts/vps-nixos/sops.nix`). That key's private half is stored in `secrets-vps.yaml` as `vpsHostKey` and put in place at install time. So a secret a VPS feature needs goes into `secrets-vps.yaml`, and `~/.ssh/id_ed25519` on the VPS is its own GitHub identity, not wiktor's personal key. See `modules/hosts/vps-nixos/notes.md`.
+`vpsNixos` is the exception: it never sees `secrets.yaml` or wiktor's key. It reads only `secrets-vps.yaml` (encrypted to both wiktor and the VPS in `.sops.yaml`) and decrypts with its own ssh host key, `/etc/ssh/ssh_host_ed25519_key` (`modules/hosts/vps-nixos/sops.nix`). That key's private half is stored in `secrets-vps.yaml` as `vpsHostKey` and put in place at install time. So a secret a VPS feature needs goes into `secrets-vps.yaml`, and `~/.ssh/id_ed25519` on the VPS is its own GitHub identity, not wiktor's personal key. No other host accepts that key over ssh (`checks.vps-isolation`). See `modules/hosts/vps-nixos/notes.md`.
 
 ## Default programs
 

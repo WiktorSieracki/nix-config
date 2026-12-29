@@ -29,6 +29,8 @@ an open PR with the reason written on it; and Todoist says what the user has to 
 1. **Find the update.** `git fetch origin`, then look at Monday's
    `update-flake-lock.yaml` run and the open PR from `update_flake_lock_action`.
    If the run failed or never happened, find out why and dispatch it again.
+   While the update is broken, the open issue "The weekly flake.lock update is
+   failing" lists the failed jobs with their errors. A green run closes it.
 2. **Repair it.** If a check is red, read its log, search the repo's `notes.md`
    files and open issues for the cause, and push a minimal fix to the update
    branch. Record upstream quirks in the feature's `notes.md`. Prefer a pin with
