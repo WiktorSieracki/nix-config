@@ -11,8 +11,8 @@
     pkgs.fetchFromGitHub {
       owner = "agent-sh";
       repo = "agent-workspace-linux";
-      rev = "v0.8.0";
-      hash = "sha256-LwjtkP8fSIUa0yb4YKAonDnIRRWkiTqFQRHqHH9OpJc=";
+      rev = "v0.8.3";
+      hash = "sha256-85aJLrQsUcEwF/wLtzyI5bRYP1VgFd5cPbkm2MbpuSQ=";
     };
 
   package = pkgs: let
@@ -46,22 +46,17 @@
       xorg.libXi
       xorg.libXrandr
     ];
+    # The workspace's private AT-SPI bus (the workspace_ui_* tools) starts the
+    # registry from this file; without it there is no accessibility.
+    atspiRegistry = "${pkgs.at-spi2-core}/share/dbus-1/accessibility-services/org.a11y.atspi.Registry.service";
   in
     # gpui needs Rust 1.100 (`drop_guard`); nixpkgs still defaults to 1.99. Back
     # to plain `rustPlatform` once the default is 1.100 or newer.
     pkgs.rustPackages_1_100.rustPlatform.buildRustPackage {
       pname = "agent-workspace-linux";
-      version = "0.8.0";
+      version = "0.8.3";
       src = src pkgs;
-      cargoHash = "sha256-fjt65r9q4sERfjWY38WbROg6bYeHJlRgYkTCwz+0BHk=";
-
-      # The workspace's private AT-SPI bus (the workspace_ui_* tools) starts the
-      # registry from a hardcoded FHS path, and is silently skipped without it.
-      postPatch = ''
-        substituteInPlace src/session/private.rs \
-          --replace-fail /usr/share/dbus-1/accessibility-services \
-            ${pkgs.at-spi2-core}/share/dbus-1/accessibility-services
-      '';
+      cargoHash = "sha256-25lZM3vPH45WV4qQU+WtzWn7AtLpnU66serlePqzi48=";
 
       # The suite starts real Xvfb/Wayland sessions and session buses, which
       # the build sandbox does not have; the feature test covers the binary.
@@ -88,6 +83,7 @@
       postInstall = ''
         wrapProgram $out/bin/agent-workspace-linux \
           --prefix PATH : ${lib.makeBinPath runtimeTools} \
+          --set-default AGENT_WORKSPACE_ATSPI_REGISTRY ${atspiRegistry} \
           --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibs} \
           --run 'if [ -z "''${WAYLAND_DISPLAY:-}" ]; then
             while IFS="=" read -r k v; do
@@ -297,7 +293,7 @@ in {
         # The panel's own preview frames must not count as the agent acting.
         frame = machine.succeed(bar("frame default")).strip()
         machine.succeed(f"test -s {frame}")
-        # The workspace's own accessibility bus came up (patched registry path).
+        # The workspace's own accessibility bus came up (registry path in the wrapper).
         machine.succeed(f"test -s $(dirname {frame})/atspi-address")
         machine.succeed(bar("status") + " | jq -e '.workspaces[0].last.kind == \"key\"'")
         machine.succeed(bar("mode paused"))

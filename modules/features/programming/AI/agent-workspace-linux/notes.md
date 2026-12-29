@@ -75,3 +75,9 @@ workspace, and a rule that never steals focus also never shows anything). Now:
 - Since 0.6.5 the pinned gpui needs Rust 1.100. With nixpkgs' default 1.99 the
   build stops at "use of unstable library feature `drop_guard`", so the package
   is built with `rustPackages_1_100`.
+
+## 2026-12-29 — 0.8.3: the registry path is a setting
+
+The AT-SPI registry can now be named with `AGENT_WORKSPACE_ATSPI_REGISTRY`, so
+the wrapper sets it and the 0.8.0 `postPatch` is gone. A wrong path is reported
+in the daemon log and in the workspace status instead of being skipped silently.
