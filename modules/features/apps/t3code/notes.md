@@ -836,22 +836,19 @@ with the clicked tab being the only one.
 
 ## Updating
 
-Two ways, depending on whether nixpkgs has caught up:
+Since 2026-12-29 the version is nixpkgs' own, so the weekly flake update moves
+it. A new version usually breaks the three patches, and then the build stops:
 
-- **nixpkgs has the version you want:** drop `version` / `srcHash` /
-  `pnpmDepsHash` and their `overrideAttrs` lines from `t3codeUnwrappedFor`, then
-  `nix flake update nixpkgs`.
-- **nixpkgs lags:** bump `version`, set `srcHash` from
-  `nix run nixpkgs#nix-prefetch-github -- pingdotgg t3code --rev v<version>`,
-  set `pnpmDepsHash` to a fake hash and build once — the mismatch prints the
-  real one. If `native/resource-monitor/Cargo.lock` changed between the tags
-  (`gh api repos/pingdotgg/t3code/contents/native/resource-monitor/Cargo.lock?ref=<tag> --jq .sha`),
-  fake `resourceMonitorCargoHash` the same way.
+- **Rebase them** onto the new tag, or, to stay on the old version meanwhile, pin
+  it again: `src`, `pnpmDeps` and `version` in `t3codeUnwrappedFor` (the last
+  pinned form is in git, before that date).
+- **Check the database.** The server migrates `~/.t3` on its first start and
+  cannot go back (`apps/server/src/persistence/Migrations`). Copy it first.
+- **0.1.18** needs both: all three patches fail on it, and it adds migrations
+  from 165 on.
 
 Track stable tags (`gh release list -R pingdotgg/t3code --exclude-pre-releases`),
-not the several-times-a-day `*-nightly` / `*-preview` prereleases. The node-pty
-rpath patch is still needed on the pinned nixpkgs; nixpkgs master now carries
-the same `postFixup`, so it can go once the pin moves past that. The
+not the several-times-a-day `*-nightly` / `*-preview` prereleases. The
 `productName` pin (`keyringName`) stays regardless of how the version is
 sourced. It is not a version workaround: dropping it orphans the saved
 environments again.
