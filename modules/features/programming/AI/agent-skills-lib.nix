@@ -33,14 +33,44 @@
         (name: type: type == "directory" && builtins.pathExists (root + "/${name}/SKILL.md"))
         (builtins.readDir root));
 
+    # A store copy of one skill folder or agent file, under the store name `name`.
+    # A plain path into a flake input, e.g. `inputs.cua + "/libs/…"`, lands
+    # inside that input's store path, so the closure would hold the whole
+    # upstream repository (cua: 380 MB, for two skills of 12 files).
+    # `builtins.path` copies only the given subtree, so the copy references
+    # nothing upstream.
+    #
+    # Symlinks are refused: one pointing outside its folder would dangle in the
+    # copy, and none of the shipped skills has one today.
+    storeCopy = name: src: let
+      hasSymlink = dir: let
+        entries = builtins.readDir dir;
+      in
+        lib.any (
+          entry: let
+            type = entries.${entry};
+          in
+            type == "symlink" || (type == "directory" && hasSymlink (dir + "/${entry}"))
+        ) (builtins.attrNames entries);
+    in
+      if builtins.readFileType src == "directory" && hasSymlink src
+      then throw "${name} contains a symlink; copying it would leave the link dangling. Vendor it without symlinks."
+      else
+        builtins.path {
+          inherit name;
+          path = src;
+        };
+
     # { <name> = <path>; } → home.file entries linking every skill into every
     # agent root. Each link is a symlink to the store copy of the skill folder.
-    links = skills:
+    links = skills: let
+      copies = lib.mapAttrs (name: storeCopy "skill-${name}") skills;
+    in
       lib.listToAttrs (lib.concatMap (
           root:
             lib.mapAttrsToList
             (name: src: lib.nameValuePair "${root}/${name}" {source = src;})
-            skills
+            copies
         )
         roots);
 
@@ -57,6 +87,12 @@
               f"{{ echo \"missing SKILL.md: $s\"; exit 1; }}; done"
           )
           machine.succeed(f"check-skill-frontmatter {root}/*/SKILL.md")
+          # Each skill must be its own small store copy ("<hash>-skill-<name>"),
+          # not a folder inside a flake input ("<hash>-source/...").
+          for link in machine.succeed(f"find {root} -mindepth 1 -maxdepth 1 -type l").split():
+              target = machine.succeed(f"readlink -f {link}").strip()
+              store_name = target.split("/")[3].split("-", 1)[1]
+              assert store_name.startswith("skill-"), f"{link} links into {target}, not a skill copy"
     '';
 
     # The description is what makes an agent pick a skill up, and the

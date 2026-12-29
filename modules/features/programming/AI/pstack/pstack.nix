@@ -24,7 +24,11 @@ in {
   # linked there only. `automations/` is Cursor-specific and deliberately skipped.
   flake.modules.homeManager.pstack.home.file =
     agentSkillsLib.links (agentSkillsLib.discover (root + "/skills"))
-    // lib.mapAttrs' (name: _: lib.nameValuePair ".claude/agents/${name}" {source = root + "/agents/${name}";}) agentFiles;
+    // lib.mapAttrs' (name: _:
+      lib.nameValuePair ".claude/agents/${name}" {
+        source = agentSkillsLib.storeCopy "agent-${name}" (root + "/agents/${name}");
+      })
+    agentFiles;
 
   # kind `config`: static files under $HOME; nothing to run.
   #

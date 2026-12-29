@@ -11,7 +11,7 @@
   # feature test) does not change.
   #
   # A feature opts in twice: `featureMeta.<name>.onDemand` describes the launcher
-  # entry, and its module passes the package through the `onDemand` argument:
+  # entries (none for terminal programs), and its module passes the package through the `onDemand` argument:
   #   home.packages = [(onDemand "blender" pkgs.blender)];
   options.flake = {
     onDemandLib = lib.mkOption {
@@ -38,8 +38,8 @@
           in
             mkStub pkgs {
               feature = name;
-              inherit (meta.onDemand) icon desktop;
-              commands = meta.provides.userBins ++ meta.provides.systemBins;
+              inherit (meta.onDemand) entries;
+              commands = lib.unique (meta.provides.userBins ++ meta.provides.systemBins ++ meta.onDemand.commands);
             }
             package
           else package;
@@ -61,23 +61,32 @@
 
       mkStub = pkgs: {
         feature,
-        icon,
-        desktop,
+        entries,
         commands,
       }: package: let
         main = lib.head commands;
+        label =
+          if entries == []
+          then feature
+          else (lib.head entries).desktopName;
 
-        iconFile =
-          if builtins.isString icon
-          then "${pkgs.papirus-icon-theme}/share/icons/Papirus/64x64/apps/${icon}.svg"
-          else pkgs.fetchurl icon;
         # Installed under the name the real package uses, so bars that look an
         # icon up by window class find it too.
-        iconName = desktop.icon or main;
-        iconPath =
+        iconName = icon:
           if builtins.isString icon
-          then "share/icons/hicolor/scalable/apps/${iconName}.svg"
-          else "share/icons/hicolor/256x256/apps/${iconName}.png";
+          then icon
+          else lib.removeSuffix ".png" icon.name;
+        installIcon = icon:
+          if builtins.isString icon
+          then "install -Dm444 ${pkgs.papirus-icon-theme}/share/icons/Papirus/64x64/apps/${icon}.svg $out/share/icons/hicolor/scalable/apps/${icon}.svg"
+          else "install -Dm444 ${pkgs.fetchurl icon} $out/share/icons/hicolor/256x256/apps/${icon.name}";
+        desktopItem = entry:
+          pkgs.makeDesktopItem ({
+              name = main;
+              exec = "${main} %U";
+            }
+            // entry
+            // {icon = iconName entry.icon;});
 
         bin = lib.getBin package;
         out = builtins.unsafeDiscardStringContext bin.outPath;
@@ -85,33 +94,35 @@
         # about 15 MiB of .drv files, mostly shared between stubs. With the
         # recipe at hand Nix downloads what a cache has and puts the rest (our
         # own wrappers) together locally.
+        # PATH: programs that start their own siblings (latexmk → pdflatex) get
+        # the real ones, also those that have no stub.
         stub = command:
           pkgs.writeShellScript command ''
             exec ${lib.getExe (runner pkgs)} \
-              --name ${lib.escapeShellArg desktop.desktopName} \
-              --icon ${lib.escapeShellArg iconName} \
+              --name ${lib.escapeShellArg label} \
+              --icon ${
+              if entries == []
+              then "system-software-install"
+              else lib.escapeShellArg (iconName (lib.head entries).icon)
+            } \
               --root ${lib.escapeShellArg feature} \
               --drv ${builtins.unsafeDiscardOutputDependency package.drvPath} \
               --output ${bin.outputName} \
               --out ${out} \
-              -- ${out}/bin/${command} "$@"
+              -- env PATH=${out}/bin:"$PATH" ${out}/bin/${command} "$@"
           '';
-
-        desktopItem = pkgs.makeDesktopItem ({
-            name = main;
-            exec = "${main} %f";
-            icon = iconName;
-          }
-          // desktop);
       in
         pkgs.runCommand "${feature}-on-demand" {
           passthru.onDemand = {inherit feature package;};
           meta.mainProgram = main;
         } ''
-          mkdir -p $out/bin $out/share
+          mkdir -p $out/bin
           ${lib.concatMapStringsSep "\n" (c: "ln -s ${stub c} $out/bin/${lib.escapeShellArg c}") commands}
-          ln -s ${desktopItem}/share/applications $out/share/applications
-          install -Dm444 ${iconFile} $out/${iconPath}
+          ${lib.concatMapStringsSep "\n" (e: ''
+              install -Dm444 -t $out/share/applications ${desktopItem e}/share/applications/*
+              ${installIcon e.icon}
+            '')
+            entries}
         '';
     };
 
@@ -239,16 +250,20 @@
         stub =
           config.flake.onDemandLib.mkStub pkgs {
             feature = "hello";
-            icon = "blender";
-            desktop.desktopName = "Hello";
+            entries = [
+              {
+                icon = "blender";
+                desktopName = "Hello";
+              }
+            ];
             commands = ["hello"];
           }
           pkgs.hello;
       in
         pkgs.runCommand "on-demand-stub-ok" {} ''
           grep -qx Name=Hello ${stub}/share/applications/hello.desktop
-          grep -qx 'Exec=hello %f' ${stub}/share/applications/hello.desktop
-          test -s ${stub}/share/icons/hicolor/scalable/apps/hello.svg
+          grep -qx 'Exec=hello %U' ${stub}/share/applications/hello.desktop
+          test -s ${stub}/share/icons/hicolor/scalable/apps/blender.svg
           test -x ${stub}/bin/hello
           touch $out
         '';

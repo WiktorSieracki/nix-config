@@ -40,15 +40,21 @@ starts without a GPU, and `niri` launched as a program crashes.
 package installed by `programs.niri.enable`). Full compositor smoke tests need
 `virtio-vga-gl` and are done manually by a human (the `vm` host).
 
-## Gotcha: myNiri depends on niriBinds and myNoctalia
+## niri is built per host, from the enabled features (2026-12-24)
 
-**Symptom**: evaluating the niri feature requires `flake.niriBinds` and
-`self'.packages.myNoctalia` to be defined.
-**Cause**: perSystem in niri.nix builds `myNiri` via wrapper-modules, which merges
-all `flake.niriBinds` and embeds the path to myNoctalia.
-**Fix**: featureMeta.niri has `requires = []` — both attributes are available
-through the flake-parts merge (niriBinds from many files, myNoctalia from
-noctalia.nix) and need no explicit `requires`.
+There is no `packages.myNiri` any more. `niri.nix` builds the wrapped package
+inside the NixOS module from `enabledFeatures` (a module argument set by
+`loadHost` and `mkFeatureTest`) and keeps only contributions whose owner — the
+part of the attribute name before `/`, e.g. `"niri/scratchpad"` → `niri` — is
+enabled. Before, one package for everybody put the binds and the programs of
+disabled features on every host.
+
+**Gotcha**: name a new `flake.niriBinds` entry after its feature. A typo would
+silently drop the binds, so `feature-coverage` rejects unknown owners.
+
+**Sizes on the day of the change** (closure, was 6.5 GiB everywhere): desktop
+6.0, laptop 5.3, vm 3.7. What is left is mostly what the always-present binds
+start (noctalia, firefox, nautilus, ghostty) and is on those hosts anyway.
 
 ## Gotcha: ScreenCast portal must be gnome, not wlr (2026-08-06)
 
@@ -77,10 +83,15 @@ has to be clicked again after every login.
 declarative wrapper-modules setting cannot express "start inhibited". While
 active, the shell binds a native Wayland `IdleInhibitor` per screen, which stops
 niri's `ext-idle-notify-v1` clock and therefore `IdleService` entirely.
-**Fix**: `hooks.startup` (noctalia.nix) calls `noctalia-ipc call idleInhibitor
-enable` after pinning the wallpaper, so every session starts inhibited; the bar /
+**Fix**: on a host with `noctalia.keepAwake = true` (the desktop, the sandbox)
+`hooks.startup` (noctalia.nix) calls `noctalia-ipc call idleInhibitor enable`
+after pinning the wallpaper, so every session starts inhibited; the bar /
 control-center toggle still turns it off for the rest of the session. The idle
 timeouts are deliberately left enabled so that toggle has something to re-arm.
+**Since 2026-12-28** this is off by default: the hook used to run on every host,
+so the laptop never blanked or locked itself (#75). The noctalia package is
+shared, so the option only creates `/etc/noctalia/keep-awake`, which the hook
+looks for.
 
 ## Gotcha: the scratchpad workspace must not be permanent (2026-12-23)
 
@@ -117,3 +128,22 @@ SIGINT.
 Time from the key press until the window is mapped, measured in nested niri:
 ghostty about 200 ms (GTK startup; over 400 ms the first time), foot about 40 ms.
 The list is opened to be glanced at, so it deviates from the default terminal.
+
+## Screen recording encodes on the NVIDIA card when it can (2026-12-25)
+
+`screen-tools.sh` starts the recording with `h264_nvenc`. There is no separate
+probe: wf-recorder opens the encoder before it creates the file, so a failure
+(driver mismatch, session limit, memory, region under about 145x49 or wider than
+4096) ends it with an error and no file, and the script starts again with
+libx264, about 0.2 s later (measured: 0.3 s from the shortcut to the first frame,
+0.1 s when the card works). Without `/dev/nvidiactl` it uses libx264 at once.
+**`-x bgr0`, not `yuv420p`**: the card converts the colors itself. That saves
+processor time, and the file says how its colors are coded. The libx264 path
+marks limited-range colors as full range, so black plays back as dark gray.
+**Limit**: what remains is wf-recorder copying every frame through main memory.
+Only its VAAPI path avoids that; it is untested here.
+**Stopping**: the second key press signals the recording run (USR1), not
+wf-recorder, so a stop also counts while NVENC fails to start.
+**An encoder that dies mid-recording** does not end wf-recorder: it logs `error
+sending a frame for encoding` per lost frame and exits 0, like after a normal
+stop. The script reads its log for that and says that the recording ended early.

@@ -16,6 +16,7 @@
       name = "Essentials";
       rows = [
         (key "Mod+Space" "Launch an app")
+        (key "Mod+Shift+Space" "Menu of everything")
         (key "Mod+Return" "Open a terminal")
         (key "Mod+Shift+Return" "Show/hide the floating terminal")
         (key "Mod+W" "Close the window")
@@ -38,8 +39,9 @@
         (key "Mod+E" "Show/hide files")
         (key "Mod+S" "Show/hide Spotify")
         (key "Mod+T" "Show/hide Todoist")
+        (key "Mod+Shift+T" "Show/hide T3 Code")
         (key "Mod+Q" "Show/hide the calculator")
-        (key "Mod+C" "Claude Code in nix-config")
+        (key "Mod+C" "Main agent in nix-config")
         (key "Mod+A" "Claude in Firefox")
         (key "Mod+D" "Discord")
         (key "Mod+G" "Gmail")
@@ -100,10 +102,11 @@
       ];
     }
     {
-      name = "Sound";
+      name = "Sound and brightness";
       rows = [
         (row ["XF86AudioRaiseVolume" "XF86AudioLowerVolume" "XF86AudioMute"] "Volume keys" "Volume and mute")
         (row ["XF86AudioPlay" "XF86AudioPause" "XF86AudioNext" "XF86AudioPrev"] "Media keys" "Play/pause, next, previous")
+        (row ["XF86MonBrightnessUp" "XF86MonBrightnessDown"] "Brightness keys" "Screen brightness (laptop)")
         (row ["XF86AudioMicMute"] "Mic key" "Mute the microphone")
         (row ["XF86Tools"] "Mouse button 7" "Mute the microphone")
         (row ["XF86Launch5"] "Mouse button 6" "Deafen")

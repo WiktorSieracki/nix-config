@@ -5,107 +5,52 @@
   ...
 }: let
   terminal = config.flake.meta.programs.terminal;
-in {
-  flake.modules.nixos.niri = {pkgs, ...}: {
-    programs.niri = {
-      enable = true;
-      package = self.packages.${pkgs.stdenv.hostPlatform.system}.myNiri;
-    };
 
-    xdg.portal = {
-      enable = true;
-      extraPortals = with pkgs; [
-        xdg-desktop-portal-wlr
-        xdg-desktop-portal-gtk
-        xdg-desktop-portal-gnome
-      ];
-      config.niri = {
-        # Screenshot stays on wlr: it grabs without an interactive picker.
-        "org.freedesktop.impl.portal.Screenshot" = ["wlr"];
-        # ScreenCast must be gnome. niri implements the org.gnome.Mutter.ScreenCast
-        # D-Bus API that xdg-desktop-portal-gnome drives; xdg-desktop-portal-wlr
-        # hands out a stream that never advances past its first frame, which is
-        # what makes Discord/Firefox screen shares look like a still image.
-        # See notes.md.
-        "org.freedesktop.impl.portal.ScreenCast" = ["gnome"];
-      };
-    };
-
-    # niri's `Print` screenshot action puts the PNG on the Wayland clipboard,
-    # but only Wayland-native apps can read it back through the protocol.
-    # Terminal programs shell out instead: Claude Code runs
-    # `wl-paste --type image/png` (falling back to `xclip`), so without
-    # wl-clipboard on PATH an image paste silently yields an empty clipboard.
-    environment.systemPackages = [pkgs.wl-clipboard];
-  };
-
-  perSystem = {
-    pkgs,
-    lib,
-    self',
-    ...
-  }: let
-    extraBinds =
-      lib.foldl' (acc: fn: acc // fn {inherit pkgs lib;}) {}
-      (builtins.attrValues config.flake.niriBinds);
-    extraWindowRules =
+  mkNiri = pkgs: features: let
+    inherit (pkgs) lib;
+    own = self.packages.${pkgs.stdenv.hostPlatform.system};
+    # Contributions are named after their feature: `spotify`, or
+    # `desktop/nautilus` when a feature has several (see niri-binds.nix).
+    contributions = all:
       map (fn: fn {inherit pkgs lib;})
-      (builtins.attrValues config.flake.niriWindowRules);
-    extraSpawnAtStartup =
-      map (fn: fn {inherit pkgs lib;})
-      (builtins.attrValues config.flake.niriSpawnAtStartup);
-    noctaliaCall = command: "${lib.getExe self'.packages.noctalia-ipc} call ${command}";
-    # A floating terminal with a filterable list; the key that opens it closes it.
-    # --no-sort keeps the order of importance while filtering. foot instead of the
-    # default terminal, because it opens about 5 times faster (notes.md); it takes
-    # its colors from the ghostty theme noctalia writes, so the two look the same.
+      (builtins.attrValues (lib.filterAttrs
+        (name: _: builtins.elem (lib.head (lib.splitString "/" name)) features)
+        all));
+    extraBinds = lib.foldl' (acc: binds: acc // binds) {} (contributions config.flake.niriBinds);
+    extraWindowRules = contributions config.flake.niriWindowRules;
+    noctaliaCall = command: "${lib.getExe own.noctalia-ipc} call ${command}";
+    # The key that opens the list closes it (popup.sh). --no-sort keeps the order
+    # of importance while filtering.
     shortcutsWindow = binds:
       pkgs.writeShellApplication {
         name = "shortcuts";
-        runtimeInputs = [pkgs.jq pkgs.fzf pkgs.foot pkgs.gawk];
+        runtimeInputs = [pkgs.fzf own.popup];
         text = ''
-          if [ "''${1:-}" = list ]; then
-            fzf --ansi --no-sort --exact --ignore-case --layout=reverse --info=hidden \
-              --prompt='search: ' --color=16,bg+:-1 --no-scrollbar --gutter=' ' \
-              < ${pkgs.writeText "shortcuts.txt" (import ./_shortcuts.nix {inherit lib binds;})} \
-              > /dev/null || true
-            exit 0
-          fi
-          id=$(niri msg -j windows | jq 'map(select(.app_id == "${shortcutsAppId}")) | first.id // empty')
-          if [ -n "$id" ]; then
-            niri msg action close-window --id "$id"
-          else
-            theme="''${XDG_CONFIG_HOME:-$HOME/.config}/ghostty/themes/noctalia"
-            [ -r "$theme" ] || theme=/dev/null
-            # ghostty has this font built in; foot has to be given it.
-            export FONTCONFIG_FILE=${pkgs.makeFontsConf {fontDirectories = [pkgs.jetbrains-mono];}}
-            exec foot --app-id=${shortcutsAppId} --window-size-chars=84x42 \
-              --config=<(awk -F ' *= *' '
-                BEGIN { print "font=JetBrains Mono:size=12\npad=8x8\n[colors-dark]" }
-                { sub(/#/, "", $NF) }
-                $1 == "palette" { print ($2 < 8 ? "regular" $2 : "bright" $2 - 8) "=" $NF }
-                $1 == "background" || $1 == "foreground" { print $1 "=" $NF }
-                $1 == "cursor-color" { cursor = $NF }
-                $1 == "cursor-text" { print "cursor=" $NF " " cursor }
-              ' "$theme") "$0" list
-          fi
+          [ "''${1:-}" = list ] || exec popup shortcuts 84x42 "$0" list
+          fzf --ansi --no-sort --exact --ignore-case --layout=reverse --info=hidden \
+            --prompt='search: ' --color=16,bg+:-1 --no-scrollbar --gutter=' ' \
+            < ${pkgs.writeText "shortcuts.txt" (import ./_shortcuts.nix {inherit lib binds;})} \
+            > /dev/null || true
         '';
       };
-    shortcutsAppId = "com.shortcuts.List";
-    mediaKey = command: _: {
+    whenLocked = command: _: {
       props."allow-when-locked" = true;
-      content."spawn-sh" = noctaliaCall command;
+      content."spawn-sh" = command;
     };
-  in {
-    packages.myNiri = inputs.wrapper-modules.wrappers.niri.wrap {
+    mediaKey = command: whenLocked (noctaliaCall command);
+    # Without a backlight brightnessctl falls back to any LED it finds.
+    brightnessKey = command:
+      whenLocked ''[ -z "$(ls /sys/class/backlight)" ] || ${noctaliaCall "brightness ${command}"}'';
+  in
+    inputs.wrapper-modules.wrappers.niri.wrap {
       inherit pkgs;
       settings = {
-        spawn-at-startup =
-          [
-            (lib.getExe self'.packages.myNoctalia)
-            "${pkgs.writeShellScript "ghostty-server" "exec ${lib.getExe pkgs.${terminal}} --gtk-single-instance=true --initial-window=false"}"
-          ]
-          ++ extraSpawnAtStartup;
+        # Only what belongs to this session. Apps start through XDG autostart
+        # (/etc/xdg/autostart), which every session understands.
+        spawn-at-startup = [
+          (lib.getExe own.myNoctalia)
+          "${pkgs.writeShellScript "ghostty-server" "exec ${lib.getExe pkgs.${terminal}} --gtk-single-instance=true --initial-window=false"}"
+        ];
         prefer-no-csd = _: {};
         # Mod+Shift+/ opens our own list instead.
         hotkey-overlay.skip-at-startup = _: {};
@@ -154,7 +99,7 @@ in {
           extraWindowRules
           ++ [
             {
-              matches = [{app-id = "qalculate-gtk";} {app-id = "^com\\.shortcuts\\.List$";}];
+              matches = [{app-id = "qalculate-gtk";} {app-id = "^popup\\.";}];
               open-floating = true;
             }
           ];
@@ -339,6 +284,8 @@ in {
               "XF86AudioPause" = mediaKey "media playPause";
               "XF86AudioNext" = mediaKey "media next";
               "XF86AudioPrev" = mediaKey "media previous";
+              "XF86MonBrightnessUp" = brightnessKey "increase";
+              "XF86MonBrightnessDown" = brightnessKey "decrease";
 
               "Mod+Shift+E".quit = _: {};
               "Ctrl+Alt+Delete".quit = _: {};
@@ -349,12 +296,74 @@ in {
           binds;
       };
     };
+in {
+  flake.menuEntries.niri = {
+    pkgs,
+    lib,
+  }: let
+    noctalia = command: "${lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.noctalia-ipc} call ${command}";
+    entry = group: label: command: {
+      inherit group label command;
+      desktop = "niri";
+    };
+  in [
+    (entry "Capture" "Screenshot of a region" "niri msg action screenshot")
+    (entry "Capture" "Screenshot of the screen" "niri msg action screenshot-screen")
+    (entry "Look" "Choose a wallpaper" (noctalia "wallpaper toggle"))
+    (entry "Look" "Switch between dark and light" (noctalia "darkMode toggle"))
+    (entry "Session" "Lock the screen" (noctalia "lockScreen lock"))
+    (entry "Session" "Shut down, restart, suspend" (noctalia "sessionMenu toggle"))
+    (entry "Session" "Log out" "niri msg action quit")
+  ];
+
+  flake.modules.nixos.niri = {
+    pkgs,
+    lib,
+    enabledFeatures,
+    ...
+  }: {
+    # The default when a host has several sessions; a host may override it.
+    services.displayManager.defaultSession = lib.mkOverride 900 "niri";
+
+    programs.niri = {
+      enable = true;
+      # Built for this host: binds, autostart and window rules of a feature are
+      # in it only when the host enables that feature.
+      package = mkNiri pkgs enabledFeatures;
+    };
+
+    xdg.portal = {
+      enable = true;
+      extraPortals = with pkgs; [
+        xdg-desktop-portal-wlr
+        xdg-desktop-portal-gtk
+        xdg-desktop-portal-gnome
+      ];
+      config.niri = {
+        # Screenshot stays on wlr: it grabs without an interactive picker.
+        "org.freedesktop.impl.portal.Screenshot" = ["wlr"];
+        # ScreenCast must be gnome. niri implements the org.gnome.Mutter.ScreenCast
+        # D-Bus API that xdg-desktop-portal-gnome drives; xdg-desktop-portal-wlr
+        # hands out a stream that never advances past its first frame, which is
+        # what makes Discord/Firefox screen shares look like a still image.
+        # See notes.md.
+        "org.freedesktop.impl.portal.ScreenCast" = ["gnome"];
+      };
+    };
+
+    # niri's `Print` screenshot action puts the PNG on the Wayland clipboard,
+    # but only Wayland-native apps can read it back through the protocol.
+    # Terminal programs shell out instead: Claude Code runs
+    # `wl-paste --type image/png` (falling back to `xclip`), so without
+    # wl-clipboard on PATH an image paste silently yields an empty clipboard.
+    environment.systemPackages = [pkgs.wl-clipboard];
   };
 
-  # Wayland compositor. kind `gui`: niri binary on PATH + Wayland session
-  # registered with GDM. No other feature is required (self-sufficient).
+  # Wayland compositor with noctalia as its bar. kind `gui`: niri binary on PATH
+  # + Wayland session registered with the greeter.
   flake.featureMeta.niri = {
-    requires = [];
+    requires = ["desktop"];
+    session = true;
     kind = "gui";
     # Screenshot-to-clipboard is only half a flow: non-Wayland consumers (Claude
     # Code, and anything else shelling out) need wl-paste to read the image
@@ -368,13 +377,86 @@ in {
   # the binaries `provides` names carry the Tier-1 assertion; the script pins
   # the portal routing on top.
   flake.featureTests.niri = {
+    # For the recording: sway draws in software, niri needs a GPU.
+    extraNixosModules = [
+      ({pkgs, ...}: {
+        environment.systemPackages = [
+          pkgs.sway
+          self.packages.${pkgs.stdenv.hostPlatform.system}.screen-tools
+        ];
+      })
+    ];
     testScript = ''
+      # Nothing of a feature this machine does not enable: its package would be
+      # part of every niri system, and its key would open a program nobody chose.
+      niri = machine.succeed("readlink -f $(command -v niri)").strip()
+      closure = machine.succeed(f"nix-store -qR {niri}")
+      for app in ["discord", "spotify", "todoist", "teams-for-linux", "handy", "localsend"]:
+          assert f"-{app}-" not in closure, f"niri brings {app}"
+
       # ScreenCast routed anywhere but gnome yields a frozen first frame on
       # niri, so pin the portal routing that makes screen sharing live.
       machine.succeed(
           "grep -qx 'org.freedesktop.impl.portal.ScreenCast=gnome' "
           "/etc/xdg/xdg-desktop-portal/niri-portals.conf"
       )
+
+      # The laptop's own keys work, also on the lock screen.
+      niri_config = machine.succeed(f"cat {niri.removesuffix('/bin/niri')}/niri-config.kdl")
+      for key in [
+          "AudioRaiseVolume", "AudioLowerVolume", "AudioMute", "AudioMicMute",
+          "AudioPlay", "AudioNext", "AudioPrev", "MonBrightnessUp", "MonBrightnessDown",
+      ]:
+          bind = f'"XF86{key}" "allow-when-locked"=true'
+          assert bind in niri_config, f"missing: {bind}"
+
+      # An NVIDIA card whose encoder does not open (driver updated without a
+      # reboot, no memory left) must not cost a recording: libx264 takes over.
+      machine.succeed(
+          "touch /dev/nvidiactl && mkdir -m 700 /run/recording",
+          # A fixed region instead of the one a person drags with slurp.
+          "sed 's/region=$(slurp)/region=\"0,0 301x201\"/' $(command -v screen-tools) > /run/recording/screen-tools",
+          "chmod +x /run/recording/screen-tools",
+      )
+      env = "-E PATH=$PATH -E XDG_RUNTIME_DIR=/run/recording -E HOME=/run/recording"
+      machine.succeed(
+          f"systemd-run --unit=recording-sway {env} -E WLR_BACKENDS=headless -E WLR_RENDERER=pixman "
+          "$(command -v sway) --config /dev/null"
+      )
+      machine.wait_for_file("/run/recording/wayland-1", timeout=60)
+      record = f"{env} -E WAYLAND_DISPLAY=wayland-1 /run/recording/screen-tools record"
+      machine.succeed(f"systemd-run --unit=recording --remain-after-exit {record}")
+      machine.wait_until_succeeds("find /run/recording -name '*.mp4' | grep .", timeout=60)
+      machine.sleep(5)
+      machine.succeed(f"systemd-run --wait {record}")
+      machine.wait_until_succeeds("systemctl show -p SubState recording | grep exited", timeout=60)
+      print(machine.succeed("journalctl -u recording --no-pager"))
+      machine.succeed("journalctl -u recording | grep 'avcodec_open2 failed'")
+      machine.fail("test -e /run/recording/screen-tools-recording")
+      # libx264 signs its files; the index (moov) is written when one is finished.
+      video = machine.succeed("find /run/recording -name '*.mp4'").strip()
+      machine.succeed(f"grep -qa 'x264 - core' {video}", f"grep -qa moov {video}")
+
+      # Keep-awake at login is a choice of the host: without it the screen turns
+      # off and locks when idle.
+      def noctalia_log(unit):
+          machine.succeed(
+              f"systemd-run --unit={unit} {env} -E WAYLAND_DISPLAY=wayland-1 "
+              "-E LIBGL_ALWAYS_SOFTWARE=1 $(command -v noctalia-shell)"
+          )
+          # The hook runs around the time the idle timers are created.
+          machine.wait_until_succeeds(f"journalctl -u {unit} | grep 'Idle.*onitor'", timeout=90)
+          machine.sleep(8)
+          log = machine.succeed(f"journalctl -u {unit} --no-pager")
+          machine.succeed(f"systemctl stop {unit}")
+          return log
+
+      machine.fail("test -e /etc/noctalia/keep-awake")
+      log = noctalia_log("noctalia-default")
+      assert "Manual inhibition enabled" not in log, log
+      machine.succeed("mkdir -p /etc/noctalia && touch /etc/noctalia/keep-awake")
+      log = noctalia_log("noctalia-keep-awake")
+      assert "Manual inhibition enabled" in log, log
     '';
   };
 }

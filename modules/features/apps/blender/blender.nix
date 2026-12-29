@@ -32,9 +32,9 @@
     requires = ["desktop"];
     kind = "gui";
     provides.userBins = ["blender"];
-    onDemand = {
-      icon = "blender";
-      desktop = {
+    onDemand.entries = [
+      {
+        icon = "blender";
         desktopName = "Blender";
         genericName = "3D modeler";
         comment = "3D modeling, animation, rendering and post-production";
@@ -42,8 +42,8 @@
         mimeTypes = ["application/x-blender"];
         startupWMClass = "Blender";
         prefersNonDefaultGPU = true;
-      };
-    };
+      }
+    ];
   };
 
   # feature test: fully covered by `provides` — no extra script needed.

@@ -48,3 +48,14 @@ in the background) and are forced off with `--set-default`, so a flag or
 
 The CLI version is pinned separately from the `cua` flake input (that input
 only provides cua-driver and the skill): bump `version` and the hash together.
+
+## 2026-12-25 — skill copy
+
+The skill is linked through `agentSkillsLib.links`, which copies it into its own
+small store path. Reasoning and measurements: `../cua-driver/notes.md`, same date.
+
+## 2026-12-29 — 0.36.8
+
+Same files in the tarball and the same libraries as 0.34.10. The breaking changes
+of 0.35.0 and 0.36.0 are listed under `cua-driver`, which comes from the `cua`
+flake input, not from this package.

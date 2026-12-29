@@ -75,11 +75,13 @@ type model struct {
 
 	// host (feature grid)
 	host       string
-	origSpec   HostSpec
+	fileSpec   HostSpec // as in the file, with "@<bundle>" names
+	origSpec   HostSpec // the same with the bundles expanded
 	spec       HostSpec // per-section order preserved for the file
 	sections   []string // "system" + logins; the grid edits sections[section]
 	section    int
 	meta       map[string]FeatureMeta
+	bundles    map[string]Bundle
 	hmNames    map[string]bool // features with a home-manager part
 	metaLoaded bool
 	metaErr    string
@@ -108,6 +110,7 @@ func (m model) Init() tea.Cmd { return nil }
 
 type metaLoadedMsg struct {
 	meta    map[string]FeatureMeta
+	bundles map[string]Bundle
 	hmNames map[string]bool
 	err     error
 }
@@ -148,6 +151,13 @@ func loadMeta(repo string) tea.Cmd {
 		if err != nil {
 			return metaLoadedMsg{err: err}
 		}
+		if out, err = evalJSON("bundles", ""); err != nil {
+			return metaLoadedMsg{err: err}
+		}
+		bundles, err := parseBundles(out)
+		if err != nil {
+			return metaLoadedMsg{err: err}
+		}
 		// Which features have a home-manager part: those may not sit in
 		// `system` (their HM half would attach to nobody — the loader
 		// hard-fails on it, so refuse it in the UI already).
@@ -156,7 +166,7 @@ func loadMeta(repo string) tea.Cmd {
 			return metaLoadedMsg{err: err}
 		}
 		hmNames, err := parseNames(out)
-		return metaLoadedMsg{meta: meta, hmNames: hmNames, err: err}
+		return metaLoadedMsg{meta: meta, bundles: bundles, hmNames: hmNames, err: err}
 	}
 }
 
@@ -211,6 +221,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.meta = msg.meta
+		m.bundles = msg.bundles
+		m.origSpec = m.fileSpec.Expand(m.bundles)
+		m.spec = m.origSpec.Clone()
 		m.hmNames = msg.hmNames
 		m.metaLoaded = true
 		m.metaErr = ""
@@ -440,6 +453,7 @@ func (m model) enterHost(host string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.host = host
+	m.fileSpec = spec
 	m.origSpec = spec
 	m.spec = spec.Clone()
 	m.sections = spec.Sections()
@@ -628,7 +642,7 @@ func (m model) handleConfirmKey(key string) (tea.Model, tea.Cmd) {
 }
 
 func (m model) save() (tea.Model, tea.Cmd) {
-	if err := writeSpec(m.repo, m.host, m.newSpec); err != nil {
+	if err := writeSpec(m.repo, m.host, m.newSpec.Collapse(m.bundles, m.fileSpec)); err != nil {
 		m.setStatus("saving: "+err.Error(), statusError)
 		return m, nil
 	}

@@ -1,7 +1,8 @@
 name: ISO Release
 
-# Builds the generic live ISO (host `iso`) and publishes it as a rolling release
-# under the tag `latest`. The host itself: modules/hosts/iso/default.nix.
+# Builds the installer image (host `iso`, modules/hosts/iso/default.nix) and
+# publishes it as a rolling release under the tag `latest`, but only when the
+# image differs from the published one. A manual run always publishes.
 
 on:
   push:
@@ -10,145 +11,70 @@ on:
       - '**.md'
   workflow_dispatch:
 
-# Cancel the previous build if a newer push arrives.
+# A run in progress finishes; of the waiting ones only the newest stays.
 concurrency:
   group: iso-release
-  cancel-in-progress: true
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  ISO: .#nixosConfigurations.iso.config.system.build.isoImage
 
 jobs:
-  iso:
+  # The store path follows from evaluation alone, so this needs no build.
+  compare:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # create/overwrite the release
+    outputs:
+      path: ${{ steps.compare.outputs.path }}
+      publish: ${{ steps.compare.outputs.publish }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        # nix-eval-jobs (under nix-fast-build) forces `revCount` on the
-        # `git+file:.` input, which a shallow clone cannot provide:
-        # "is a shallow Git repository, so 'revCount' is not available".
-        # checkout defaults to fetch-depth 1, so the full history is required.
-        # persist-credentials: false keeps the contents:write token out of
-        # .git/config, where every later step (incl. third-party actions) could
-        # read it; the release steps get their token explicitly instead.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-
-      # ubuntu-latest has ~14 GB free; the ISO build doesn't fit in that.
-      # root-safe-haven: Stage artifacts copies the finished ISO to the workspace
-      # on /, and the default 2 GB reserve killed this step (and the worker
-      # itself) with ENOSPC.
-      - name: Free disk space
-        uses: wimpysworld/nothing-but-nix@b2574ec1cf1462bee0a34de0fb6ff11ad3c43cb2 # v12
-        with:
-          hatchet-protocol: rampage
-          root-safe-haven: '12288'
-
-      # build-dir MUST point at the /nix volume (nothing-but-nix creates
-      # /nix/build exactly for this): without it the daemon builds in /tmp on /,
-      # where ~2 GB is left after cleanup — the ISO mksquashfs died there with ENOSPC
-      # "Probably out of space on output filesystem".
-      - name: Install Nix
-        uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            extra-substituters = https://nix-community.cachix.org https://cache.numtide.com https://wiktor-nixos.cachix.org
-            extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs= niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g= wiktor-nixos.cachix.org-1:3DOZHbBhM0h+YZFUZ1zZikBSLC7cTbZglgQEhF7Gi2M=
-            build-dir = /nix/build
-
-      - name: Setup Cachix
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
-        with:
-          # Keep the full substituter list set above (see feature-tests.yaml).
-          skipAddingSubstituter: true
-          name: wiktor-nixos
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-
-      # --inputs-from: nix-fast-build from the nixpkgs in flake.lock (see
-      # feature-tests.yaml).
-      - name: Build ISO
-        run: |
-          nix run --inputs-from . nixpkgs#nix-fast-build -- \
-            --no-nom \
-            --skip-cached \
-            --retries 3 \
-            --cachix-cache wiktor-nixos \
-            --out-link result \
-            --flake 'git+file:.#nixosConfigurations.iso.config.system.build.isoImage'
-
-      # nix-fast-build with --skip-cached does NOT create the result symlink when a
-      # finished ISO is already in cachix — so we realise the out-link separately: a
-      # no-op after a fresh build, a substitution from cache after a skip.
-      #
-      # GitHub rejects release files >= 2 GiB ("size must be less than
-      # 2147483648"). The desktop live image was ~4.2 GB and had to be shipped
-      # as `split` parts; the minimal installer fits in one file, so guard the
-      # limit instead of pre-emptively splitting — if this ever trips, the image
-      # has grown something it should not carry.
-      - name: Stage artifacts
-        run: |
-          nix build 'git+file:.#nixosConfigurations.iso.config.system.build.isoImage' --out-link result
-          cp result/iso/*.iso nixos.iso
-          size=$(stat -c %s nixos.iso)
-          echo "ISO size: $size bytes"
-          if [ "$size" -ge 2147483648 ]; then
-            echo "ISO is >= 2 GiB — GitHub will reject the release asset." >&2
-            exit 1
-          fi
-          sha256sum nixos.iso > checksums.txt
-
-      # softprops/action-gh-release adds and overwrites the files it is handed,
-      # but never removes assets an earlier run left behind. After the switch
-      # from `split` parts to a single file, `latest` would carry both at once —
-      # and the stale `nixos.iso.part-*` still matched the old `cat` instructions
-      # while checksums.txt no longer covered them. Prune whatever we are not
-      # about to upload, rather than clearing the release outright, so `latest`
-      # is never momentarily empty.
-      - name: Prune stale release assets
+      - uses: ./.github/actions/setup-nix
+      - name: Compare with the published ISO
+        id: compare
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          keep="nixos.iso checksums.txt"
-          existing=$(gh release view latest --json assets -q '.assets[].name' 2>/dev/null || true)
-          for asset in $existing; do
-            case " $keep " in
-              *" $asset "*) ;;
-              *)
-                echo "deleting stale asset: $asset"
-                gh release delete-asset latest "$asset" --yes
-                ;;
-            esac
-          done
+          path=$(nix eval --raw "$ISO.outPath")
+          release=$(gh release view latest --json assets,body || echo '{"assets":[],"body":""}')
+          publish=true
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "Manual run: publishing \`$path\`" >> "$GITHUB_STEP_SUMMARY"
+          elif .github/scripts/iso-unchanged.sh "$path" <<<"$release"; then
+            publish=false
+            echo "ISO unchanged: \`$path\`" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "New ISO: \`$path\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
-      - name: Publish rolling release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+  publish:
+    needs: compare
+    if: needs.compare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # replace the release's files
+    steps:
+      # persist-credentials: false keeps the contents:write token out of
+      # .git/config, where every later step could read it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          tag_name: latest
-          name: Latest installer ISO
-          body: |
-            Minimal NixOS installer (host `iso`), built automatically from `main`.
-            It carries the installer floor only — `git`, `fish`, `nmtui`,
-            partitioning tools and a Polish console keymap. The desktop is not
-            on the image; it is fetched at install time.
-
-            Verify the download:
-            ```
-            sha256sum -c checksums.txt
-            ```
-
-            Boot it (console login: `wiktor` / `nixos`), get networking up with
-            `nmtui`, partition, mount under `/mnt`, then install the host you
-            want. sshd on the image accepts wiktor's key only — the console
-            password does not work over the network:
-            ```
-            sudo nixos-install --flake github:${{ github.repository }}#desktopNixos
-            sudo nixos-install --flake github:${{ github.repository }}#laptopNixos
-            ```
-            No cache flags needed: the image itself carries the `wiktor-nixos`,
-            `nix-community` and `numtide` substituters in its own
-            `nix.settings`, so the closure comes down from cache instead of
-            being built on the fresh machine.
-          files: |
-            nixos.iso
-            checksums.txt
+          persist-credentials: false
+      # The image does not fit on a stock runner.
+      - uses: ./.github/actions/setup-nix
+        with:
+          vm: 'true'
+      # Not pushed to Cachix: the release already carries it, and only a handful
+      # of small derivations have to be built.
+      - name: Build ISO
+        run: nix build "$ISO" --print-build-logs --out-link result
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STORE_PATH: ${{ needs.compare.outputs.path }}
+        run: .github/scripts/publish-iso.sh result/iso/*.iso "$STORE_PATH" "$GITHUB_SHA"

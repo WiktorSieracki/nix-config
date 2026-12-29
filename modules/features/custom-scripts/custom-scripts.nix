@@ -17,6 +17,13 @@
     provides.systemBins = ["gitHttpsToSsh" "pull" "resetnet"];
   };
 
-  # feature test: fully covered by `provides` — no extra script needed.
-  flake.featureTests."custom-scripts" = {};
+  # feature test: `provides` finds the commands; check.sh runs `pull` against
+  # local remotes that are slow, dead, ask for a passphrase or hang, and
+  # `gitHttpsToSsh` on every shape of address.
+  flake.featureTests."custom-scripts" = {
+    extraNixosModules = [({pkgs, ...}: {environment.systemPackages = [pkgs.git];})];
+    testScript = ''
+      machine.succeed("bash ${./check.sh} >&2")
+    '';
+  };
 }

@@ -1,4 +1,8 @@
-{inputs, ...}: let
+{
+  inputs,
+  self,
+  ...
+}: let
   # nixpkgs ships the whole of upstream in one derivation: `bin/t3` (the Node
   # server + CLI) and `bin/t3code-desktop` (the Electron client). Each feature
   # takes one half — `t3CliFor` for the server, `t3codeAppFor` for the client —
@@ -31,7 +35,7 @@
   # the pin once nixpkgs catches up (notes.md, "Updating").
   version = "0.1.17";
   srcHash = "sha256-S9Rq49GulW3bryT66IfT1wvAtw5zswnT8JvfPwgxazM=";
-  pnpmDepsHash = "sha256-uZe2r1Y2Lu5N4tuNE9YI656ci/+FU+k4+kWZfKakBwg=";
+  pnpmDepsHash = "sha256-RZpG/aJnwXKmZyJvi1EUPCh+hmWuQ8GDNKpDD90yekA=";
   resourceMonitorCargoHash = "sha256-QartZALjE2BxgfKcV3CJjtG6oSNE/Vcbz2ESx1UrRbk=";
 
   # Electron on Linux keeps the app's safeStorage key in the keyring under the
@@ -134,6 +138,27 @@
         substituteInPlace apps/desktop/src/app/DesktopLinuxUrlHandler.ts \
           --replace-fail '...(input.iconPath === undefined ? [] :' '...(input.iconPath === undefined ? ["Icon=t3code"] :'
       '';
+      # nixpkgs installs the whole monorepo's node_modules, build tools
+      # included. Everything after this hook, the shell completions `t3` prints
+      # for itself among it, already runs on the pruned tree (notes.md).
+      preInstall =
+        (old.preInstall or "")
+        + ''
+          node ${./prune-runtime.mjs} .
+        '';
+      # nixpkgs starts its install by replacing node_modules with a production
+      # install, which would undo the prune: it brings back every package the
+      # bundles already contain (637 MB instead of about 400).
+      installPhase = let
+        reinstall = ''
+          rm -rf node_modules apps/{server,desktop}/node_modules
+          pnpm install --offline --prod --ignore-scripts --frozen-lockfile \
+            --filter t3 --filter @t3tools/desktop
+        '';
+      in
+        assert pkgs.lib.assertMsg (pkgs.lib.hasInfix reinstall old.installPhase)
+        "t3code: nixpkgs changed how it installs node_modules; check the prune";
+          builtins.replaceStrings [reinstall] [""] old.installPhase;
       postFixup =
         (old.postFixup or "")
         + ''
@@ -146,14 +171,15 @@
         '';
     });
 
-  t3codeFor = pkgs:
-    pkgs.t3code.override {
-      t3code-unwrapped = t3codeUnwrappedFor pkgs;
+  t3codeFor = pkgs: let
+    unwrapped = t3codeUnwrappedFor pkgs;
+    full = pkgs.t3code.override {
+      t3code-unwrapped = unwrapped;
       # nixpkgs' recipe reads `args.cargoHash`, so an `overrideAttrs` on the
       # hash alone is ignored; the vendor derivation itself is replaced.
       t3code-resource-monitor = pkgs.t3code.resourceMonitor.overrideAttrs (finalAttrs: _: {
         inherit version;
-        inherit (t3codeUnwrappedFor pkgs) src;
+        inherit (unwrapped) src;
         cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
           inherit (finalAttrs) pname version src sourceRoot;
           hash = resourceMonitorCargoHash;
@@ -162,7 +188,21 @@
       enableClaude = true;
       claude-code = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.claude-code;
       enableCodex = false;
+      # The unit brings its own Chrome (`browserDisplay`); without this the
+      # wrapper pulls nixpkgs' chromium into every closure.
+      browser = null;
     };
+  in
+    # nixpkgs' `symlinkJoin` only means to wrap `bin/`, but it mirrors the whole
+    # package, 4 KiB of disk per file and directory. One link does for `libexec`.
+    full.overrideAttrs (old: {
+      buildCommand =
+        old.buildCommand
+        + ''
+          rm -r "$out/libexec"
+          ln -s ${unwrapped}/libexec "$out/libexec"
+        '';
+    });
 
   # `t3` on its own. Upstream's own desktop entry is the trap: it runs
   # `t3code-desktop` bare, and a bare app forks a second backend onto the unit's
@@ -262,6 +302,19 @@
       '';
     };
 in {
+  flake.niriBinds.t3code = {
+    pkgs,
+    lib,
+  }: {
+    "Mod+Shift+T" = _: {
+      props = {
+        repeat = false;
+        "hotkey-overlay-title" = "Show/hide T3 Code";
+      };
+      content."spawn" = ["${lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.scratchpad}" "toggle" "^com[.]t3tools[.]T3Code$" "${lib.getExe (t3codeAppFor pkgs)}"];
+    };
+  };
+
   flake.modules = {
     nixos = {
       # The client. See notes.md.
@@ -409,6 +462,12 @@ in {
     };
   };
 
+  # `t3` itself would pull claude-code, which is unfree, into the cache.
+  flake.cachePackages = {
+    t3code = t3codeUnwrappedFor;
+    t3code-resource-monitor = pkgs: (t3codeFor pkgs).resourceMonitor;
+  };
+
   flake.featureMeta.t3code = {
     # The app is paired to *this* host's unit, and takes its icon from the CLI
     # package `t3code-server` installs, so the server belongs on the same host.
@@ -427,6 +486,10 @@ in {
   # `useUserPackages` it lands in the account's profile — a path that carries the
   # login and therefore can't be written as a static declaration.
   flake.featureTests.t3code = {
+    launch = {
+      command = "t3code-desktop";
+      window = "com.t3tools.T3Code";
+    };
     # The same Electron the package runs on (nixpkgs' default `electron`), and
     # jq to read back the app's settings file.
     extraNixosModules = [({pkgs, ...}: {environment.systemPackages = [pkgs.electron pkgs.jq];})];
@@ -537,7 +600,8 @@ in {
   # of the providers it spawns — and that single variable is the difference
   # between Antigravity answering and every turn failing as a 502 (notes.md).
   flake.featureTests.t3code-server = {
-    extraNixosModules = [({pkgs, ...}: {environment.systemPackages = [pkgs.jq pkgs.curl];})];
+    # nodejs_26 is the Node that `t3` runs on.
+    extraNixosModules = [({pkgs, ...}: {environment.systemPackages = [pkgs.jq pkgs.curl pkgs.nodejs_26];})];
     testScript = ''
       unit = "/home/tester/.config/systemd/user/t3code.service"
       machine.succeed(
@@ -558,6 +622,28 @@ in {
           "libxkbcommon.so.0", "libudev.so.1", "libasound.so.2",
       ]:
           machine.succeed(f"test -e /run/current-system/sw/share/nix-ld/lib/{lib}")
+
+      # The package holds what it runs, not the monorepo it was built from:
+      # 2.6 GB before `prune-runtime.mjs`, 0.4 GB after. The wrapper adds links
+      # to it, not another copy of its directory tree.
+      wrapper = machine.succeed(
+          "dirname $(dirname $(readlink -f /etc/profiles/per-user/tester/bin/t3))"
+      ).strip()
+      libexec = machine.succeed(f"readlink -f {wrapper}/libexec").strip()
+      size = int(machine.succeed(f"du -sm {libexec} | cut -f1"))
+      assert size < 600, f"t3code is {size} MB; what did the prune let through?"
+      dirs = int(machine.succeed(f"find {wrapper} -type d | wc -l"))
+      assert dirs < 100, f"the t3code wrapper holds {dirs} directories"
+      # Every package left outside the bundle still loads, native binary and all.
+      externals = machine.succeed(
+          f"cd {libexec}/t3code/apps/server/node_modules && find * -type l"
+      ).split()
+      assert "node-pty" in externals, externals
+      for name in externals:
+          machine.succeed(
+              f"cd {libexec}/t3code/apps/server/dist && "
+              + f"node --input-type=module -e 'await import(\"{name}\"); process.exit(0)'"
+          )
 
       # Agent tabs reach the human as the server's JPEG stream; the patched
       # quality must survive into the bundled server (see `streamQuality`).

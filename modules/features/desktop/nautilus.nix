@@ -1,5 +1,5 @@
 {self, ...}: {
-  flake.niriBinds.nautilus = {
+  flake.niriBinds."desktop/nautilus" = {
     pkgs,
     lib,
   }: {
@@ -11,7 +11,7 @@
 
   # Nautilus opens as a centred floating popup rather than a tiled column.
   # niri centres new floating windows by default, so only the size is declared.
-  flake.niriWindowRules.nautilus = _: {
+  flake.niriWindowRules."desktop/nautilus" = _: {
     matches = [{app-id = "^org\\.gnome\\.Nautilus$";}];
     open-floating = true;
     default-column-width.proportion = 0.5;

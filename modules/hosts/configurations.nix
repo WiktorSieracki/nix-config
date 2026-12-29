@@ -2,6 +2,7 @@
   lib,
   config,
   inputs,
+  withSystem,
   ...
 }: let
   mkNixos = system: cls: name:
@@ -13,6 +14,12 @@
         {
           networking.hostName = lib.mkDefault name;
           nixpkgs.hostPlatform = lib.mkDefault system;
+          # The flake's own instance (parts.nix) instead of a second one for the
+          # host: `self.packages.*` (niri, noctalia, ...) already uses it. NixOS
+          # fails if anything still sets nixpkgs.config; an overlay works, but
+          # brings the second instance back.
+          nixpkgs.pkgs = withSystem system ({pkgs, ...}: pkgs);
+          nixpkgs.config = {};
           # The commit a generation was built from, shown by `nixos-version
           # --configuration-revision` and `nixos-rebuild list-generations`, so
           # "which commit was the last good one" has an answer. A build from a
@@ -107,25 +114,52 @@ in {
         sops.secrets.${userMeta.passwordSecret}.neededForUsers = true;
       };
 
+  # expandSpec — a features.json spec with every "@<bundle>" replaced by the
+  # features it stands for (hosts/bundles.nix).
+  flake.lib.expandSpec = spec: let
+    inherit (config.flake) bundles;
+    expand = part: names:
+      lib.unique (lib.concatMap (
+          name:
+            if !(lib.hasPrefix "@" name)
+            then [name]
+            else
+              (bundles.${
+                  lib.removePrefix "@" name
+                } or (throw
+                  "features.json names the bundle '${name}', which does not exist. Known: ${
+                    lib.concatMapStringsSep ", " (b: "@" + b) (lib.attrNames bundles)
+                  }"))
+              .${
+                part
+              }
+        )
+        names);
+  in {
+    system = expand "system" (spec.system or []);
+    users = lib.mapAttrs (_: expand "user") (spec.users or {});
+    onDemand = expand "onDemand" (spec.onDemand or []);
+  };
+
   # loadHost — assembles a host from its features.json spec:
   #   { system = [ ... ];               # machine features (hardware, services)
   #     users.<login> = [ ... ];        # per-account user features
   #     onDemand = [ ... ]; }           # of those: download on first start
   # NixOS parts of every mentioned feature merge globally (that's how NixOS
   # works); home-manager parts attach ONLY to the accounts that list them.
+  # "@<bundle>" in a list stands for several features (expandSpec).
   # Accounts themselves are created from the `users` keys via mkHostUser, with
   # identity from flake.meta.users. Validation hard-fails (no auto-pulling): a
   # feature's `requires` must be satisfied by `system` plus the same user's own
   # list; a feature with a home-manager part may not sit in
   # `system` (its HM half would silently attach to nobody).
-  flake.lib.loadHost = config: spec:
-    assert builtins.isAttrs spec;
+  flake.lib.loadHost = config: rawSpec:
+    assert builtins.isAttrs rawSpec;
     let
+      spec = config.flake.lib.expandSpec rawSpec;
       meta = config.flake.featureMeta or {};
       usersMeta = config.flake.meta.users or {};
-      system = spec.system or [];
-      users = spec.users or {};
-      onDemand = spec.onDemand or [];
+      inherit (spec) system users onDemand;
       logins = builtins.attrNames users;
 
       reqs = m: (meta.${m} or {}).requires or [];
@@ -191,6 +225,8 @@ in {
             (lib.subtractLists systemClashes (clashes (system ++ users.${u})))
         )
         logins
+        ++ lib.optional (builtins.elem "desktop" allFeatures && !(lib.any (m: (meta.${m} or {}).session or false) allFeatures))
+        "  'desktop' needs at least one session — also enable one of: ${lib.concatStringsSep ", " (lib.attrNames (lib.filterAttrs (_: m: m.session) meta))}"
         ++ map (u: "  host declares user '${u}' but flake.meta.users has no entry for it")
         (lib.filter (u: !(usersMeta ? ${u})) logins)
         ++ map (m: "  feature '${m}' has a home-manager part but is enabled in `system` — move it to a user list, or its HM half attaches to nobody")
@@ -200,7 +236,10 @@ in {
         ++ map (m: "  feature '${m}' cannot be on demand: it has no featureMeta.${m}.onDemand (services never can — they have to be there before anyone opens them)")
         (lib.filter (m: isFeature m && (meta.${m}.onDemand or null) == null) onDemand);
 
-      allFeatures = lib.unique (system ++ lib.concatLists (lib.attrValues users));
+      # Sorted, so that the order of names in features.json (or whether they come
+      # from a bundle) never changes the system.
+      canonical = names: lib.sort (a: b: a < b) (lib.unique names);
+      allFeatures = canonical (system ++ lib.concatLists (lib.attrValues users));
 
       userModules =
         map (
@@ -211,10 +250,10 @@ in {
               sopsAvailable = builtins.elem "sops" system;
               inherit onDemand;
               hmModules =
-                # The always-on HM floor (cursor/ghostty theme, …) plus the
+                # The always-on HM floor (NH_FLAKE) plus the
                 # user's own features.
                 [config.flake.modules.homeManager.homeManager]
-                ++ map (m: config.flake.modules.homeManager.${m} or {}) users.${login};
+                ++ map (m: config.flake.modules.homeManager.${m} or {}) (canonical users.${login});
             }
         )
         logins;
@@ -242,6 +281,8 @@ in {
             # Lets a feature's NixOS part know which accounts enable it (e.g.
             # git renders one sops email template per user that lists it).
             _module.args.hostUsers = users;
+            # Every feature of this host, whoever enables it (niri's config).
+            _module.args.enabledFeatures = allFeatures;
           }
         ]
         ++ userModules);

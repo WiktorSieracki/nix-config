@@ -155,3 +155,30 @@ config. New user units wanted by the target are not started.
 `systemctl --user -M tester@ stop graphical-session.target niri.service` before
 restarting the display manager. Then check the new niri lands in the seat0
 session. It may also fix the seat bug above.
+
+## 2026-12-25 — `deploy` registers the closure instead of copying it
+
+**Symptom:** `sandbox deploy t3code` always died with "No space left on
+device", and `deploy vscode` spent half its time copying 1.15 GB.
+
+**Cause:** the guest mounts the host's `/nix/store`, but its Nix DB only knows
+the base system. `nixos-rebuild --target-host` asks the DB, so it copied paths
+the guest could already read into the guest's 1.5 GB tmpfs.
+
+**Fix:** the runner builds the toplevel, loads its registration into the guest's
+DB (`register-closure.sh`), then runs `nixos-rebuild switch --store-path`. That
+still calls `nix-copy-closure`: a 0.3 s no-op after a registration, the old full
+copy when registering failed.
+
+Whole deploy, median, main → now: menu 7.3 → 7.5 s, crash-report 10.1 → 8.2 s,
+vscode 15.1 → 8.6 s, t3code fails → 8.4 s. The rest is the switch and the
+session restart, which no copy trick can shorten.
+
+**Gotchas:**
+- The share is mounted with `cache=always`. A path the guest looked up *before*
+  the host built it stays "No such file" until `echo 2 >
+  /proc/sys/vm/drop_caches`. Doing that on every deploy made small ones
+  slower, so the script does it only when a path is missing.
+- The guest now runs the feature straight from the host's store, so a GC on the
+  host must not take it: `deploy` keeps an out-link in the state dir. The base
+  VM built by `up` has no such root, as before.

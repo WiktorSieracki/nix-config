@@ -27,6 +27,11 @@
             default = [];
             description = "Features that may not be enabled in the same scope as this one (e.g. two skill sets shipping the same skill name); the host loader hard-fails. Declaring it on either side is enough.";
           };
+          session = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = "A graphical session the greeter can start. A host with `desktop` needs at least one.";
+          };
           runtimeUntestable = lib.mkOption {
             type = lib.types.bool;
             default = false;
@@ -37,13 +42,15 @@
             description = "Set when the feature's package may be downloaded on first start: what the launcher shows until then (see modules/on-demand).";
             type = lib.types.nullOr (lib.types.submodule {
               options = {
-                icon = lib.mkOption {
-                  type = lib.types.either lib.types.str (lib.types.attrsOf lib.types.str);
-                  description = "Name of a Papirus app icon, or fetchurl arguments ({ url; hash; }) of a png.";
+                entries = lib.mkOption {
+                  type = lib.types.listOf (lib.types.attrsOf lib.types.anything);
+                  default = [];
+                  description = "Launcher entries: makeDesktopItem arguments (`desktopName` is required; copy them from the package's own entries), with `icon` the name of a Papirus app icon or fetchurl arguments ({ url; name; hash; }) of a png. None for a terminal program.";
                 };
-                desktop = lib.mkOption {
-                  type = lib.types.attrsOf lib.types.anything;
-                  description = "makeDesktopItem arguments; `desktopName` is required. Copy them from the package's own entry.";
+                commands = lib.mkOption {
+                  type = lib.types.listOf lib.types.str;
+                  default = [];
+                  description = "Commands to offer besides provides.userBins/systemBins, which are always there.";
                 };
               };
             });
@@ -85,12 +92,12 @@
                 files = lib.mkOption {
                   type = lib.types.listOf lib.types.str;
                   default = [];
-                  description = "Paths that must exist (root's view) → test -e.";
+                  description = "Paths that must exist (root's view) → test -e. Anything outside /etc and /run/current-system needs a booted VM.";
                 };
                 userFiles = lib.mkOption {
                   type = lib.types.listOf lib.types.str;
                   default = [];
-                  description = "Paths in the tester's home → su - tester -c 'test -e'.";
+                  description = "Paths home-manager links into the tester's home (written `~/…`) → test -e. A file some program writes at runtime belongs in testScript.";
                 };
               };
             };
@@ -118,10 +125,26 @@
             default = [];
             description = "Extra home-manager modules merged into the tester's HM (e.g. stub secret-backed config).";
           };
+          launch = lib.mkOption {
+            default = null;
+            description = "Opt-in for GUI apps used every day: the VM starts the app in a headless compositor and waits for its window.";
+            type = lib.types.nullOr (lib.types.submodule {
+              options = {
+                command = lib.mkOption {
+                  type = lib.types.str;
+                  description = "What to start, as the tester account.";
+                };
+                window = lib.mkOption {
+                  type = lib.types.str;
+                  description = "The window's app_id (or class, under XWayland), exactly.";
+                };
+              };
+            });
+          };
         };
       });
       default = {};
-      description = "Per-feature feature-test specs: { <feature> = { testScript?; extraNixosModules?; extraHmModules?; }; }.";
+      description = "Per-feature feature-test specs: { <feature> = { testScript?; extraNixosModules?; extraHmModules?; launch?; }; }.";
     };
     # Every host's features.json spec, keyed by host name. Read by the CI check
     # set below: a feature no host enables keeps its feature test (buildable as
@@ -145,6 +168,8 @@
         };
       });
       default = {};
+      # Readers see features only, never "@<bundle>".
+      apply = lib.mapAttrs (_: config.flake.lib.expandSpec);
       description = "Per-host feature specs ({ system; users.<login>; onDemand; }), as passed to loadHost.";
     };
     featureTestLib = lib.mkOption {
@@ -156,9 +181,14 @@
 
   # Having an `options` block forces all settings under an explicit `config`.
   config = {
-    # mkFeatureTest — builds a Tier-1 feature test: a headless `nixosTest` whose VM
-    # is the `core` floor (flake.modules.nixos.nixos) + the feature under test + the
-    # transitive closure of its `requires` (read from flake.featureMeta). The VM
+    # mkFeatureTest — builds a Tier-1 feature test at the cheapest level that can
+    # prove what the feature declares:
+    #   build   only binaries and files: build the machine and look for them.
+    #   boot    units, ports or a testScript: a headless `nixosTest`.
+    #   launch  opt-in (`launch`): boot, and the app has to open its window.
+    # The level is derived, never declared. In all three the machine is the
+    # same: the `core` floor (flake.modules.nixos.nixos) + the feature under test + the
+    # transitive closure of its `requires` (read from flake.featureMeta). It
     # contains *nothing else*, so a passing feature test proves the feature is
     # self-sufficient given its declared deps.
     #
@@ -181,6 +211,7 @@
       # Extra home-manager modules merged into the test user's HM — used by feature
       # tests to stub secret-backed config (e.g. point SOPS at a fixture).
       extraHmModules ? [],
+      launch ? null,
     }: let
       meta = config.flake.featureMeta or {};
 
@@ -203,25 +234,28 @@
       # some account's systemd instance, and `tester` is that account.
       hasHm = lib.any (m: (config.flake.modules.homeManager or {}) ? ${m}) enabled;
       declared = key: provides.${key} or [];
-      needsTester = hasHm || declared "userUnits" != [];
-      hmWiring = lib.optionals needsTester [
-        inputs.home-manager.nixosModules.home-manager
-        {
-          home-manager = {
-            backupFileExtension = "hm-bak";
-            useGlobalPkgs = true;
-            useUserPackages = true;
-          };
-        }
-        (config.flake.lib.mkHostUser {
-          login = "tester";
-          userMeta = {
-            fullName = "Test User";
-            groups = [];
-          };
-          hmModules = hmModules ++ extraHmModules;
-        })
-      ];
+      needsTester = hasHm || declared "userUnits" != [] || launch != null || extraHmModules != [];
+      # The module itself is always there, as on every host: system features may
+      # add settings for all accounts (`desktop` does, for the cursor).
+      hmWiring =
+        [inputs.home-manager.nixosModules.home-manager]
+        ++ lib.optionals needsTester [
+          {
+            home-manager = {
+              backupFileExtension = "hm-bak";
+              useGlobalPkgs = true;
+              useUserPackages = true;
+            };
+          }
+          (config.flake.lib.mkHostUser {
+            login = "tester";
+            userMeta = {
+              fullName = "Test User";
+              groups = [];
+            };
+            hmModules = hmModules ++ extraHmModules;
+          })
+        ];
 
       # ── generated assertions ─────────────────────────────────────────────────
       # The lines every feature test used to hand-copy, derived once from `kind` +
@@ -240,8 +274,107 @@
         + lib.concatMapStrings (b: line ''machine.succeed("su - tester -c 'command -v ${b}'")'') (declared "userBins")
         + lib.concatMapStrings (f: line ''machine.succeed("test -e ${f}")'') (declared "files")
         + lib.concatMapStrings (f: line ''machine.succeed("su - tester -c 'test -e ${f}'")'') (declared "userFiles");
-    in
-      pkgs.testers.runNixOSTest {
+
+      # ── launch level ─────────────────────────────────────────────────────────
+      # niri needs a GPU, which the test VM does not have; sway draws in software
+      # onto an output nobody sees, and answers which windows are open.
+      launchScript = lib.optionalString (launch != null) ''
+        import json
+        import time
+
+        def windows(node):
+            found = [node] if node.get("pid") else []
+            for child in node.get("nodes", []) + node.get("floating_nodes", []):
+                found += windows(child)
+            return found
+
+        def app_ids():
+            status, tree = machine.execute(
+                "su - tester -c 'swaymsg -s $(ls /run/user/$(id -u)/sway-ipc.*.sock) -t get_tree'"
+            )
+            if status != 0:
+                return []
+            return [
+                w.get("app_id") or w.get("window_properties", {}).get("class")
+                for w in windows(json.loads(tree))
+            ]
+
+        machine.wait_for_unit("default.target", "tester")
+        machine.succeed("systemctl --user --machine=tester@ start launch-test.service")
+        for _ in range(120):
+            if "${launch.window}" in app_ids():
+                break
+            time.sleep(1)
+        # An app that opens and dies at once does not count as started.
+        time.sleep(5)
+        open_windows = app_ids()
+        if "${launch.window}" not in open_windows:
+            print(machine.execute("journalctl _UID=$(id -u tester) --no-pager | grep -v dbus-broker | tail -60")[1])
+            raise Exception(f"${launch.command} opened no window '${launch.window}', only: {open_windows}")
+      '';
+      launchModule = {pkgs, ...}: {
+        virtualisation.memorySize = lib.mkOverride 900 3072;
+        virtualisation.cores = lib.mkOverride 900 2;
+        environment.systemPackages = [pkgs.sway];
+        users.users.tester.linger = true;
+        systemd.user.services.launch-test = {
+          environment = {
+            WLR_BACKENDS = "headless";
+            WLR_RENDERER = "pixman";
+            WLR_LIBINPUT_NO_DEVICES = "1";
+          };
+          # The import is what every real session does; without it a program that
+          # starts through `systemd-run --user` (t3code) finds no display.
+          # A login shell: the app has to find itself on the account's PATH.
+          serviceConfig.ExecStart = "${pkgs.bash}/bin/bash -lc 'exec sway --config ${pkgs.writeText "launch-test" "exec systemctl --user import-environment WAYLAND_DISPLAY DISPLAY && ${launch.command}\n"}'";
+        };
+      };
+
+      # ── build level ──────────────────────────────────────────────────────────
+      onlyLooks =
+        launch
+        == null
+        && testScript == ""
+        && lib.all (key: declared key == []) ["units" "userUnits" "ports"]
+        && lib.all (f: lib.hasPrefix "/etc/" f || lib.hasPrefix "/run/current-system/" f) (declared "files");
+
+      inherit (vmTest.nodes) machine;
+      system = machine.system.build.toplevel;
+      userBin = "${system}/etc/profiles/per-user/tester/bin";
+      # `command -v` takes the first hit on PATH; so does this.
+      wantBin = dirs: b: "want 'command ${b}' ${lib.concatMapStringsSep " " (d: "${d}/${b}") dirs}\n";
+      buildCheck = pkgs.runCommand "feature-${feature}" {} (''
+          missing=0
+          want() {
+            local what=$1 path
+            shift
+            for path; do
+              if [ -e "$path" ]; then
+                echo "found $what"
+                return
+              fi
+            done
+            echo "MISSING $what" >&2
+            missing=1
+          }
+        ''
+        + lib.concatMapStrings (wantBin ["${system}/sw/bin"]) (declared "systemBins")
+        + lib.concatMapStrings (wantBin [userBin "${system}/sw/bin"]) (declared "userBins")
+        + lib.concatMapStrings (f: "want ${f} ${system}${
+          if lib.hasPrefix "/etc/" f
+          then f
+          else lib.removePrefix "/run/current-system" f
+        }\n") (declared "files")
+        + lib.concatMapStrings (f: "want '${f}' ${machine.home-manager.users.tester.home-files}/${lib.removePrefix "~/" f}\n") (declared "userFiles")
+        # Built even when nothing is declared (runtimeUntestable): the system
+        # has to come together.
+        + ''
+          test -e ${system}/init
+          [ "$missing" = 0 ]
+          echo ok > $out
+        '');
+
+      vmTest = pkgs.testers.runNixOSTest {
         name = "feature-${feature}";
         nodes.machine = {...}: {
           imports =
@@ -253,19 +386,27 @@
               # `hostUsers ? {}` does NOT kick in — the module system always
               # queries _module.args for non-standard args.)
               (config.flake.onDemandLib.moduleArg [])
-              {_module.args.hostUsers = lib.optionalAttrs hasHm {tester = enabled;};}
+              {
+                _module.args.hostUsers = lib.optionalAttrs hasHm {tester = enabled;};
+                _module.args.enabledFeatures = enabled;
+              }
             ]
             # A user's systemd instance only exists while the account has a
             # session, and nobody logs in to a headless VM. Lingering is the
             # stand-in for that login: it brings the instance up at boot, so
             # the `userUnits` waits have something to ask.
             ++ lib.optional (declared "userUnits" != []) {users.users.tester.linger = true;}
+            ++ lib.optional (launch != null) launchModule
             ++ nixosModules
             ++ extraNixosModules
             ++ hmWiring;
         };
-        testScript = generated + testScript;
+        testScript = generated + testScript + launchScript;
       };
+    in
+      if onlyLooks
+      then buildCheck
+      else vmTest;
 
     # `perSystemArgs.config` is the per-system config (its `checks` include the
     # ones other modules add); plain `config` stays the flake-level one.
@@ -345,6 +486,11 @@
         ++ map (f: "  feature '${f}' declares featureMeta.${f}.onDemand but no systemBins/userBins for the stub to replace")
         (lib.filter (f: meta.${f}.onDemand != null && !(declares f ["systemBins" "userBins"])) metaNames);
 
+      # A misspelled owner would silently drop the key or the window rule.
+      niriOwners =
+        lib.unique (map (name: lib.head (lib.splitString "/" name))
+          (lib.concatMap lib.attrNames [config.flake.niriBinds config.flake.niriWindowRules config.flake.menuEntries]));
+
       problems =
         map (f: "  feature '${f}' has featureMeta but no feature test (featureTests entry)") (lib.subtractLists testNames metaNames)
         ++ map (f: "  feature '${f}' has a feature test but no featureMeta") (lib.subtractLists metaNames testNames)
@@ -365,6 +511,8 @@
         (lib.filter
           (f: !(builtins.elem f desktopStack) && !(builtins.elem "desktop" (reqClosure f)))
           (lib.filter (f: (meta.${f}.kind or null) == "gui") metaNames))
+        ++ map (n: "  a niri bind, window rule or menu entry is named after '${n}', which is not a real feature")
+        (lib.filter (n: !(builtins.elem n featureNames)) niriOwners)
         ++ rigorProblems;
 
       # Generate one check per registered feature test: checks.feature-<name>.
@@ -413,6 +561,11 @@
             testScript = ''
               machine.succeed("command -v tree")
               machine.fail("systemctl cat display-manager.service")
+              # No sound, no terminal emulator: a server carries this floor too.
+              machine.fail("systemctl --global cat pipewire.service")
+              machine.fail("command -v ghostty")
+              # ...but an SSH session from Ghostty has to work.
+              machine.succeed("TERM=xterm-ghostty tput clear")
             '';
           };
 

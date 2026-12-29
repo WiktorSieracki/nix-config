@@ -1,4 +1,13 @@
 {
+  flake.menuEntries.switchboard = _: [
+    {
+      group = "System";
+      label = "Turn features on and off";
+      command = "switchboard";
+      terminal = true;
+    }
+  ];
+
   flake.modules.nixos.switchboard = {pkgs, ...}: {
     environment.systemPackages = [
       # Go/bubbletea TUI whose sources live in this feature's folder

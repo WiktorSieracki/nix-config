@@ -11,7 +11,8 @@
         # so old ones get pruned instead of slowly filling the partition.
         configurationLimit = 10;
       };
-      timeout = 10;
+      # Any key stops the countdown, to pick an older generation or another system.
+      timeout = 1;
     };
   };
 }

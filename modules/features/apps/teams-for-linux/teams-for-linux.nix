@@ -1,5 +1,5 @@
 {
-  flake.niriBinds.teams = {
+  flake.niriBinds.teams-for-linux = {
     pkgs,
     lib,
   }: {

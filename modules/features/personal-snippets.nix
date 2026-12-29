@@ -12,18 +12,18 @@
   # `requires` sops). runtimeUntestable: the payoff — typing into a focused
   # window using a decrypted secret — can't be exercised in a headless VM.
   flake.featureMeta.personal-snippets = {
-    requires = ["desktop" "sops"];
+    requires = ["niri" "sops"];
     kind = "gui";
     runtimeUntestable = true;
     # This feature contributes keybinds, not packages — `niri` on PATH is the
-    # proof that the snippet binds compiled into the myNiri build.
+    # proof that the snippet binds compiled into the niri package.
     provides.systemBins = ["niri"];
   };
 
   # feature test: build-only (runtimeUntestable). Boots the desktop closure with
   # SOPS stubbed (no key in the VM, (b)); a green run proves the
   # snippet keybinds compile into the niri package — a broken `wtype`/pkgs
-  # reference would fail the myNiri build and take the VM down with it.
+  # reference would fail the niri build and take the VM down with it.
   flake.featureTests.personal-snippets = {
     extraNixosModules = [
       ({lib, ...}: {

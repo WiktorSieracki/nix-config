@@ -7,6 +7,11 @@ name: Feature tests
 #  - plan:     lists the checks no binary cache has a result for.
 #  - test:     runs exactly those, one runner per check.
 #  - ci-ok:    the one check branch protection on main requires.
+#  - pending, report: dispatched runs and the flake.lock update only. GitHub
+#    leaves the checks of a dispatched run out of the pull request, so these jobs
+#    put its verdict there as a commit status, and keep one issue open while the
+#    weekly update is broken.
+# Among the checks are the full systems of the three real hosts (system-<host>).
 # A result is pushed to Cachix as soon as it passes, so a check that passed on
 # the pull request does not run again on main.
 
@@ -19,8 +24,9 @@ on:
       - '**.md'
   workflow_dispatch:
 
-# Least privilege: no job here writes to the repo. The token is read-only
-# regardless of the repository's default token permissions.
+# Least privilege: the token is read-only regardless of the repository's default
+# token permissions. Only `pending` and `report` ask for more, and they run
+# nothing but the scripts in .github/scripts.
 permissions:
   contents: read
 
@@ -31,6 +37,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Without it the pull request looks untested until the run ends.
+  pending:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Show the run on the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" --silent \
+            -f context='Feature tests (dispatched)' -f state=pending -f description='Running' \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
   coverage:
     runs-on: ubuntu-latest
     steps:
@@ -137,8 +158,26 @@ jobs:
         env:
           CHECK: ${{ matrix.check }}
         run: |
-          run() { nix build -L --no-link ".#legacyPackages.x86_64-linux.ciChecks.\"$CHECK\""; }
+          run() { nix build -L --out-link result ".#legacyPackages.x86_64-linux.ciChecks.\"$CHECK\""; }
           run || { echo "::warning::$CHECK failed once, trying again"; run; }
+      - name: Size of the system
+        if: startsWith(matrix.check, 'system-')
+        env:
+          CHECK: ${{ matrix.check }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # The target branch's report comes from the cache or not at all.
+          nix build --out-link base --max-jobs 0 \
+            "github:$GITHUB_REPOSITORY/$BASE#legacyPackages.x86_64-linux.ciChecks.\"$CHECK\"" || true
+          reports=(result)
+          if [ -e base ]; then reports+=(base); fi
+          { echo "### $CHECK"; .github/scripts/host-size.sh "${reports[@]}"; } \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Push the result and our own packages
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        if: env.CACHIX_AUTH_TOKEN != ''
+        run: bash -euo pipefail modules/features/cachix/cache-push.sh "$(readlink result)"
 
   # `needs` treats a skipped job as success, so the results are read explicitly:
   # `test` may be skipped only when `plan` succeeded with nothing to run.
@@ -158,3 +197,51 @@ jobs:
           TEST: ${{ needs.test.result }}
           CHECKS: ${{ needs.plan.outputs.checks }}
         run: .github/scripts/ci-verdict.sh
+
+  report:
+    # A cancelled run has no verdict. The head repository is compared because a
+    # fork may name its branch the same.
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      (github.head_ref == 'update_flake_lock_action' &&
+      github.event.pull_request.head.repo.full_name == github.repository))
+    needs: ci-ok
+    runs-on: ubuntu-latest
+    # One at a time, or two red runs would each open an issue.
+    concurrency: report-${{ github.head_ref || github.ref_name }}
+    permissions:
+      contents: read
+      actions: read # the logs of the failed jobs
+      statuses: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RESULT: ${{ needs.ci-ok.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What failed and why
+        run: |
+          .github/scripts/failed-jobs.sh "$GITHUB_RUN_ID" > failed.md
+          {
+            if [ "$RESULT" = success ]; then echo "The full tests passed: $RUN_URL"
+            else echo "The full tests failed: $RUN_URL"; fi
+            echo
+            cat failed.md
+          } | tee report.md >> "$GITHUB_STEP_SUMMARY"
+          cat report.md
+      - name: Show the verdict on the commit
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [ "$RESULT" = success ]; then state=success description='All passed'
+          else state=failure description=$(.github/scripts/status-line.sh < failed.md); fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" --silent \
+            -f context='Feature tests (dispatched)' -f state="$state" \
+            -f description="$description" -f target_url="$RUN_URL"
+      - name: Track the broken update
+        if: (github.head_ref || github.ref_name) == 'update_flake_lock_action'
+        run: |
+          { echo; echo "Pull request: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pulls?q=head%3Aupdate_flake_lock_action"; } >> report.md
+          .github/scripts/update-issue.sh "$RESULT" report.md

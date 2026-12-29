@@ -50,6 +50,14 @@ func parseMeta(data []byte) (map[string]FeatureMeta, error) {
 	return meta, nil
 }
 
+func parseBundles(data []byte) (map[string]Bundle, error) {
+	var bundles map[string]Bundle
+	if err := json.Unmarshal(data, &bundles); err != nil {
+		return nil, fmt.Errorf("parsing bundles: %w", err)
+	}
+	return bundles, nil
+}
+
 func parseNames(data []byte) (map[string]bool, error) {
 	var names []string
 	if err := json.Unmarshal(data, &names); err != nil {

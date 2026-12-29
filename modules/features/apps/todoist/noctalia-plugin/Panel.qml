@@ -94,6 +94,49 @@ Item {
   Component.onCompleted: {
     if (main)
       main.refreshAll();
+    offerFailed();
+  }
+
+  // Puts back what a failed add or edit was to write, without interrupting
+  // anything being typed: an entry waits in Main until there is room for it, and
+  // stays there until it is resent or dismissed, so closing the panel keeps it.
+  property bool addOffered: false
+  property bool editOffered: false
+
+  function offerFailed() {
+    if (!main)
+      return;
+    if (main.failedEdits.length > 0 && !editing && (addOffered || newTaskInput.text === "")) {
+      var edit = main.failedEdits[0];
+      editOffered = true;
+      startEdit(edit.task);
+      editTitle.text = edit.content;
+      editDescription.text = edit.description;
+    }
+    if (main.failedAdds.length > 0 && !addOffered && newTaskInput.text === "") {
+      addOffered = true;
+      newTaskInput.text = main.failedAdds[0];
+    }
+  }
+
+  Connections {
+    target: root.main
+    function onFailedAddsChanged() {
+      root.offerFailed();
+    }
+    function onFailedEditsChanged() {
+      root.offerFailed();
+    }
+  }
+
+  onEditingChanged: {
+    if (editing)
+      return;
+    if (editOffered) {
+      editOffered = false;
+      main.failedEdits = main.failedEdits.slice(1);
+    } else
+      offerFailed();
   }
 
   function setView(v) {
@@ -104,20 +147,35 @@ Item {
     main.refresh(v);
   }
 
-  // New tasks land on top, so a scrolled list has to come back up to show one.
-  property bool scrollToTopOnNewRow: false
+  // A new model array drops the scroll position, so carry it over by hand, except
+  // to another view.
+  property string shownView: ""
+
+  onRowsChanged: showRows()
+
+  function showRows() {
+    if (!taskList)
+      return;
+    var y = shownView === view ? taskList.contentY - taskList.originY : 0;
+    shownView = view;
+    taskList.model = rows;
+    if (y <= 0)
+      return;
+    taskList.forceLayout();
+    taskList.contentY = taskList.originY + Math.max(0, Math.min(y, taskList.contentHeight - taskList.height));
+  }
 
   function submit() {
     if (!main || newTaskInput.text.trim() === "")
       return;
     var text = newTaskInput.text;
     newTaskInput.text = "";
-    main.addTask(text, function (ok) {
-      if (ok)
-        scrollToTopOnNewRow = true;
-      else
-        newTaskInput.text = text; // keep it for another try
-    });
+    var shown = rows.length;
+    main.addTask(text);
+    // The new row is on top, so a scrolled list has to come back up to show it.
+    if (rows.length > shown)
+      taskList.positionViewAtBeginning();
+    offerFailed();
   }
 
   // Dragging a row by its grip. dragGap is the gap the drop lands in: before row
@@ -151,7 +209,6 @@ Item {
   // The task open in the editor, which takes the place of the list. It is a copy
   // kept here, so a refresh rebuilding the rows can't touch what is being typed.
   property var editing: null
-  property bool saving: false
 
   function startEdit(task) {
     editing = task;
@@ -161,19 +218,13 @@ Item {
   }
 
   function saveEdit() {
-    if (!main || !editing || saving || editTitle.text.trim() === "")
+    if (!main || !editing || editTitle.text.trim() === "")
       return;
-    var args = Todoist.updateTaskArgs(editing, editTitle.text, editDescription.text);
-    if (!args) {
-      editing = null;
-      return;
-    }
-    saving = true;
-    main.updateTask(args, function (ok) {
-      saving = false;
-      if (ok)
-        editing = null;
-    });
+    var task = editing;
+    var title = editTitle.text;
+    var description = editDescription.text;
+    editing = null;
+    main.updateTask(task, title, description);
   }
 
   function syncLabel() {
@@ -288,6 +339,12 @@ Item {
               id: newTaskInput
               Layout.fillWidth: true
               placeholderText: "Add a task: \"Buy milk tomorrow p1 #Shopping\""
+              onTextChanged: {
+                if (text === "" && root.addOffered) {
+                  root.addOffered = false;
+                  root.main.failedAdds = root.main.failedAdds.slice(1);
+                }
+              }
               Keys.onReturnPressed: root.submit()
               Keys.onEnterPressed: root.submit()
             }
@@ -313,14 +370,7 @@ Item {
               clip: true
               spacing: Style.marginXS
               boundsBehavior: Flickable.StopAtBounds
-              model: root.rows
-
-              onCountChanged: {
-                if (root.scrollToTopOnNewRow) {
-                  root.scrollToTopOnNewRow = false;
-                  positionViewAtBeginning();
-                }
-              }
+              Component.onCompleted: root.showRows()
 
               delegate: Item {
                 id: row
@@ -330,8 +380,11 @@ Item {
                 readonly property bool isHeader: modelData.kind === "header"
                 readonly property var task: modelData.task || null
                 readonly property bool done: !isHeader && root.main !== null && root.main.completing[task.id] === true
+                readonly property bool provisional: !isHeader && Todoist.isProvisional(task)
+                // Not confirmed by Todoist yet, so it can't be ticked or edited.
+                readonly property bool pending: provisional || (!isHeader && root.main?.saving[task.id] === true)
                 readonly property string prio: isHeader ? "" : Todoist.priorityColor(task.priority)
-                readonly property string due: isHeader ? "" : Todoist.dueLabel(task, root.today)
+                readonly property string due: isHeader ? "" : provisional ? "Adding…" : Todoist.dueLabel(task, root.today)
                 readonly property bool overdue: !isHeader && Todoist.isOverdue(task, root.today)
                 readonly property string project: isHeader || root.view === "inbox" ? "" : (root.main?.projects[task.projectId] ?? "")
                 readonly property string descPreview: isHeader ? "" : Todoist.descriptionPreview(task.description)
@@ -360,7 +413,7 @@ Item {
                   anchors.fill: parent
                   color: Color.mSurface
                   radius: Style.radiusS
-                  opacity: row.index === root.dragFrom ? 0.4 : (row.done ? 0.6 : 1)
+                  opacity: row.index === root.dragFrom ? 0.4 : (row.done || row.pending ? 0.6 : 1)
 
                   Behavior on opacity {
                     NumberAnimation {
@@ -458,6 +511,7 @@ Item {
                         id: checkArea
                         anchors.fill: parent
                         anchors.margins: -Style.marginXS
+                        enabled: !row.pending
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: root.main?.toggleTask(row.task.id)
@@ -524,7 +578,7 @@ Item {
 
                         NIcon {
                           visible: row.due !== ""
-                          icon: row.task && row.task.due && row.task.due.isRecurring ? "repeat" : "calendar"
+                          icon: row.provisional ? "clock" : row.task && row.task.due && row.task.due.isRecurring ? "repeat" : "calendar"
                           pointSize: Style.fontSizeXS
                           color: dueText.color
                         }
@@ -571,6 +625,7 @@ Item {
 
                       NIconButton {
                         icon: "pencil"
+                        enabled: !row.pending
                         tooltipText: "Edit"
                         baseSize: Style.baseWidgetSize * 0.7
                         border.width: 0
@@ -695,7 +750,7 @@ Item {
                   text: "Save"
                   icon: "check"
                   fontSize: Style.fontSizeS
-                  enabled: !root.saving && editTitle.text.trim() !== ""
+                  enabled: editTitle.text.trim() !== ""
                   onClicked: root.saveEdit()
                 }
               }

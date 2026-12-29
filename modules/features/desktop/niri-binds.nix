@@ -1,14 +1,11 @@
 {lib, ...}: {
+  # What a feature adds to the niri session. The attribute name says whose it is:
+  # the feature's name, or `<feature>/<what>` when one feature adds several. Only
+  # contributions of features the host enables get into its niri config.
   options.flake.niriBinds = lib.mkOption {
     type = lib.types.attrsOf lib.types.anything;
     default = {};
     description = "Niri keybindings contributed by feature modules, as functions {pkgs, lib} -> binds attrset";
-  };
-
-  options.flake.niriSpawnAtStartup = lib.mkOption {
-    type = lib.types.attrsOf lib.types.anything;
-    default = {};
-    description = "Commands niri spawns at session start, contributed by feature modules as functions {pkgs, lib} -> string (a single executable path; wrap in writeShellScript when arguments are needed). Appended to settings.spawn-at-startup.";
   };
 
   options.flake.niriWindowRules = lib.mkOption {

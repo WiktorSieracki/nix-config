@@ -101,6 +101,19 @@ on 127.0.0.1:3773 and waits for `tailscale up`). It boots the kernel directly,
 so the GRUB BIOS/ESP install is only exercised by the real first boot — if the
 VPS doesn't come up, check the provider's console for the GRUB stage first.
 
+## Access to the other hosts
+
+**2026-12-28** — The VPS key opens no account on the desktop or the laptop
+(`isolation.nix`, `checks.vps-isolation`). It could log in to the laptop as
+`wiktor` from 2026-12-21, which gave it sudo and the personal key there (#98).
+Switch the laptop on the laptop itself or from the desktop. A command limited to
+"deploy `main`" would not be safer: the VPS merges to `main` (`weekly-update`),
+so it would still decide what runs there as root.
+
+This covers ssh. A T3 Code environment link is a separate grant: it lets agents
+on one machine work on the other as its user, and it lives in T3 Code, not here.
+Review it under Settings → Sharing & access on the machine that is reached.
+
 ## Repos on the box
 
 `~/Projects/praca-magisterska` is a plain clone: move work with git. Its PDF is

@@ -21,7 +21,7 @@ in {
     };
   };
 
-  flake.niriBinds.scratchpad = {
+  flake.niriBinds."niri/scratchpad" = {
     pkgs,
     lib,
   }: let
@@ -49,7 +49,7 @@ in {
     "Mod+Shift+X" = bind "Bring back the last hidden window" ["show"];
   };
 
-  flake.niriWindowRules.scratchpad = _: {
+  flake.niriWindowRules."niri/scratchpad" = _: {
     matches = [{app-id = "^com\\.quickterm\\.Scratchpad$";}];
     open-floating = true;
   };

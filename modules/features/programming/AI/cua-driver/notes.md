@@ -47,3 +47,15 @@ cua commit `d28395758` removed `hotkey`, `double_click`, `right_click`,
 other clicks, `get_desktop_state` for display and pointer data and the `browser`
 tool for pages. Older entries here and in `modules/hosts/sandbox/notes.md` still
 say `hotkey`.
+
+## 2026-12-25 — the skill is a copy, not a path into the cua input
+
+`inputs.cua + "/libs/cua-driver/…"` is a path inside the input's store path
+(`…-source`, 380 MB). Any store path that refers to it keeps the whole input in
+the closure, and the desktop's home-files did exactly that for the 12-file skill.
+`agentSkillsLib.links` now copies each skill with `builtins.path` first (named
+`skill-<name>`, about 290 KB for this one), so the closure holds the copy only.
+Measured on desktopNixos' home-files: closure 13917 MiB → 13549 MiB, and
+the input's store path is no longer referenced by any output. The directory
+contents are byte-identical (`diff -r`). The shared test asserts the link
+resolves to a `skill-*` store path, which fails on the old code.

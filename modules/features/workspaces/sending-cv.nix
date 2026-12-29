@@ -25,7 +25,7 @@ in {
   # niri workspaces for CV sending workflow. HM part adds a .desktop entry.
   # Needs `wiktor` for the home-manager desktop entry.
   flake.featureMeta."sending-cv" = {
-    requires = [];
+    requires = ["niri"];
     kind = "cli";
     provides.systemBins = ["sending-cv"];
   };

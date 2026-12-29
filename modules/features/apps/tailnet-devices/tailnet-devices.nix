@@ -72,7 +72,7 @@ in {
   };
 
   flake.featureMeta.tailnet-devices = {
-    requires = ["desktop" "tailscale"];
+    requires = ["niri" "tailscale"];
     kind = "config";
     provides.userFiles = [
       "~/.config/noctalia/plugins/tailnet-devices/manifest.json"

@@ -85,6 +85,20 @@ somebody opens — a service has to be there before anyone asks for it. An opene
 program stays for a month after its last start.
 _Avoid_: lazy, deferred, optional.
 
+**Bundle** (`@<name>` in features.json, `flake.bundles`):
+A named group of **features**: `@base` (the starting point of every machine),
+`@base-desktop` (a screen on top of it), `@workstation` (what Wiktor's own
+machines share), `@catalogue` (every program that can be **On demand**). The list
+it stands in decides which part it brings: `system`, an account's list, or
+`onDemand`. The loader replaces it by its features before anything else looks.
+_Avoid_: profile (that is a host built from bundles only), group, role.
+
+**Main agent** (`meta.programs.agent`, feature `main-agent`):
+The one coding agent every machine has, chosen like the default browser. The
+command `main-agent` and `Mod+C` open it; it gets the shared instructions
+(`AI/AGENTS.md`). Other agents stay ordinary features next to it.
+_Avoid_: assistant, default AI.
+
 **Core** (floor):
 The irreducible minimum of the system, present in *every* feature test and every
 "ambient" host (boot, nix, network, locale, nix-ld) — what remains after the
@@ -95,18 +109,31 @@ _Avoid_: base (the `nixos` bag was the "base", but a fat one fused with niri —
 `core` is the deliberately slimmed layer).
 
 **Desktop** (feature):
-The graphical-session layer split out of the old base (`xserver`, `sddm`,
-`defaultSession=niri`, GUI packages). A feature of **Kind** `gui` explicitly
+What every graphical session shares: the login screen, sound, file handling, the
+terminal. It draws no windows itself, so a host with `desktop` also needs at
+least one **Session**. A feature of **Kind** `gui` explicitly
 `requires = ["desktop" ...]`. This way a `cli` feature starts on `core` alone and
 its feature test detects a hidden dependency on the desktop.
 _Avoid_: gui-base, session.
 
+**Session**:
+A feature that draws the desktop, marked `session = true` in its `featureMeta`:
+`niri` (with the noctalia bar) or `plasma`. A host may enable several; the user
+picks one at the login screen. A feature that works in one session only lists it
+in **Requires** (`tailnet-devices` requires `niri`).
+_Avoid_: desktop environment, compositor, WM.
+
 **Feature test** (Tier 1):
-A headless `nixosTest` that builds the **minimal** VM = the feature under test +
-the closure of its **Requires**, and asserts the feature "works" at the rigor
-level of its **Kind**. Most of it is generated from **Provides**; the registered
+Builds the **minimal** machine = the feature under test + the closure of its
+**Requires**, and asserts the feature "works" at the rigor level of its
+**Kind**. It runs at the cheapest *level* that can prove what is declared, and
+nobody chooses it by hand: **build** (only binaries and files: the machine is
+built and searched, nothing boots), **boot** (units, ports or a `testScript`: a
+headless `nixosTest`), and the opt-in **launch** (`launch = { command; window;
+}`, for the few apps opened every day: the VM starts the app in a headless
+compositor and the app has to open its window and keep it). Most of it is generated from **Provides**; the registered
 spec (`flake.featureTests.<name>`) carries only the remainder — an extra
-`testScript`, `extraNixosModules`, `extraHmModules` — and may legitimately be
+`testScript`, `extraNixosModules`, `extraHmModules`, `launch` — and may legitimately be
 empty (`{}`). Mandatory for *every* feature (CI fails without it) — even
 a trivial feature with a single `systemPackage` must prove its binary runs. It
 fails when a feature has an undeclared dependency → it forces modularity

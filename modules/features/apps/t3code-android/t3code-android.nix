@@ -7,8 +7,29 @@ _: let
   # its adb is built without mDNS, which is how a paired phone is found again
   # after wireless debugging picks a new port. See notes.md.
   androidSdkFor = pkgs: let
+    # androidenv wraps sdkmanager and avdmanager with the full jdk17 (474 MiB
+    # unshared). They only need a JVM with the modules they load, so a jlink
+    # image of those modules replaces it. The list is jdeps over every
+    # cmdline-tools jar (lint, apkanalyzer, d8 included). java.desktop must
+    # stay: sdkmanager's JAXB binding refers to java.awt.Image. See notes.md.
+    slimJdk = pkgs.jre17_minimal.override {
+      modules = [
+        "java.base"
+        "java.compiler"
+        "java.desktop"
+        "java.instrument"
+        "java.naming"
+        "java.prefs"
+        "java.rmi"
+        "java.scripting"
+        "java.sql"
+        "jdk.jfr"
+        "jdk.management"
+        "jdk.unsupported"
+      ];
+    };
     sdk =
-      ((pkgs.androidenv.override {licenseAccepted = true;}).composeAndroidPackages {
+      (((pkgs.extend (_: _: {jdk17 = slimJdk;})).androidenv.override {licenseAccepted = true;}).composeAndroidPackages {
         includeEmulator = true;
         toolsVersion = null;
         platformVersions = [];
@@ -65,6 +86,10 @@ in {
       # avdmanager runs on the JDK androidenv wraps it with; the hub lists
       # devices through it.
       machine.succeed(f"ANDROID_HOME={sdk} {sdk}/cmdline-tools/latest/bin/avdmanager list avd")
+
+      # The JVM under sdkmanager and avdmanager is a jlink image of the modules
+      # they load. The full JDK (474 MiB unshared) must not come back into the SDK.
+      machine.fail(f"nix-store -qR {sdk} | grep -E -- '-openjdk-[0-9]'")
 
       # nixpkgs' android-tools answers "mdns is not supported by this version".
       machine.succeed(f"su tester -c 'HOME=/tmp {sdk}/platform-tools/adb start-server'")
