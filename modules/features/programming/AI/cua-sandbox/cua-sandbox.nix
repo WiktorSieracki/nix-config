@@ -12,7 +12,7 @@
   # gateway, shipped since 0.33.8), cua-spacesd and
   # cua-microvm-init (both injected into guests) are static and must stay
   # untouched, next to `cua`, which looks for them beside its own executable.
-  version = "0.34.10";
+  version = "0.36.8";
 
   package = pkgs: let
     unwrapped = pkgs.stdenv.mkDerivation {
@@ -20,7 +20,7 @@
       inherit version;
       src = pkgs.fetchurl {
         url = "https://github.com/trycua/cua/releases/download/cua-sdk-v${version}/cua-${version}-linux-x64-gnu.tar.gz";
-        hash = "sha256-BsOylT8raZeNJUD/ISGGZEPmomphFrgC/ZCaVdyEDjo=";
+        hash = "sha256-UhcL3gG/5TkKXHAcX8vjHf/KvnaKmekk+tKrnIC2zvY=";
       };
       sourceRoot = ".";
       nativeBuildInputs = [pkgs.autoPatchelfHook];
