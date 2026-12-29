@@ -19,10 +19,13 @@
 
 ## What is on demand, and what is not (2026-12-24, #123)
 
-Large and rarely opened: Blender, LaTeX, Java, LibreOffice, Bruno, Zed, Modrinth,
-LMMS. Tried for real before the change: `javac`, `gradle`, `libreoffice
+Large and rarely opened: Blender, LaTeX, Java, LibreOffice, Bruno, Zed, LMMS.
+Tried for real before the change: `javac`, `gradle`, `libreoffice
 --convert-to pdf` and `latexmk -pdf`, each from an empty state.
 
+- **Modrinth is installed again** (2026-12-29): our build of it is in no binary
+  cache, so after every version change it compiled locally, and only when
+  somebody tried to start the game. Now it compiles during the system build.
 - **Ollama stays installed**: it is a service, and it is in use.
 - **The Android SDK stays installed**: the T3 Code server reads its files, not
   its commands, to see whether a phone can be connected.
