@@ -1,4 +1,4 @@
-"""`voice serve` is the service; `voice on|off|toggle|status` talks to it."""
+"""`voice serve` is the service; `voice on|off|toggle|status|erase` talks to it."""
 
 import asyncio
 import logging
@@ -29,7 +29,7 @@ def main():
         logging.getLogger("voice").setLevel(logging.INFO)
         logging.getLogger("claude_agent_sdk").setLevel(logging.CRITICAL)
         asyncio.run(serve(SOCKET, Path(os.environ["VOICE_MODELS"])))
-    elif word in ("on", "off", "toggle", "status"):
+    elif word in ("on", "off", "toggle", "status", "erase"):
         try:
             if word == "toggle":
                 word = "on" if ask("status") == "off" else "off"
@@ -37,7 +37,7 @@ def main():
         except OSError:
             sys.exit("The voice service is not running: systemctl --user status voice")
     else:
-        sys.exit("Usage: voice on|off|toggle|status")
+        sys.exit("Usage: voice on|off|toggle|status|erase")
 
 
 main()

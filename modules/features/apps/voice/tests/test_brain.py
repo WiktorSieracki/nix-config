@@ -8,8 +8,12 @@ from unittest import mock
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, SystemMessage
 from claude_agent_sdk.types import StreamEvent
 
-from voice.brain import ERRORS, NO_CONNECTION, TROUBLE, Session, options
+from voice import draw, screen, windows
+from voice.brain import ERRORS, NO_CONNECTION, TROUBLE, Memory, Session, options
 from voice.conversation import Ask, Failed, Sentence, TurnDone
+from voice.screen import Monitor
+
+HAND = ("move", "click", "drag", "scroll")
 
 
 def delta(text, parent=None):
@@ -28,6 +32,7 @@ class FakeClient:
 
     turns = []
     broken = False
+    gone = False
     model = None
 
     def __init__(self, options):
@@ -39,7 +44,10 @@ class FakeClient:
         if FakeClient.broken:
             FakeClient.broken = False
             raise ConnectionError
+        if FakeClient.gone and self.options.resume:
+            raise RuntimeError("No conversation found with session ID: x")
         FakeClient.last = self
+        self.resumed = self.options.resume
         return self
 
     async def __aexit__(self, *_):
@@ -76,10 +84,14 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         self.events = []
         FakeClient.turns, FakeClient.broken = [], False
 
-    def start(self, *turns):
+    def memory(self, boot="first"):
+        (self.tmp / "boot").write_text(boot + "\n")
+        return Memory(self.tmp / "state", self.tmp / "boot")
+
+    def start(self, *turns, resume=None):
         FakeClient.turns = list(turns)
         self.session = Session(
-            self.events.append, ClaudeAgentOptions(cwd=self.tmp), self.tmp / "state/last", FakeClient
+            self.events.append, ClaudeAgentOptions(cwd=self.tmp, resume=resume), self.memory(), FakeClient
         )
         self.addAsyncCleanup(self.session.close)
 
@@ -92,12 +104,19 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         await self.say()
         self.assertEqual(self.events, [Sentence("Cześć."), Sentence("Co słychać?"), TurnDone()])
 
+    async def test_an_answer_to_something_typed_is_left_as_it_is(self):
+        self.start([delta("Plik: /tmp/a_b. Raz.\n\nhttps://x.pl/"), delta("a?b"), result()])
+        self.session.send("/clear", typed=True)
+        await asyncio.sleep(0.02)
+        self.assertEqual(FakeClient.last.asked, ["[Typed]\n/clear"])
+        self.assertEqual(self.events, [Sentence("Plik: /tmp/a_b. Raz."), Sentence("https://x.pl/a?b"), TurnDone()])
+
     async def test_block_end_flushes_and_session_is_remembered(self):
         stop = StreamEvent(uuid="u", session_id="s", event={"type": "content_block_stop"})
         self.start([delta("Cześć"), stop, result()])
         await self.say()
         self.assertEqual(self.events, [Sentence("Cześć"), TurnDone()])
-        self.assertEqual((self.tmp / "state/last").read_text(), "abc")
+        self.assertEqual(self.memory().last, "abc")
 
     async def test_interrupted_turn_says_nothing_more_and_the_next_one_does(self):
         self.start([delta("Raz. "), "wait", delta("Dwa. "), result()], [delta("Trzy. "), result()])
@@ -112,6 +131,46 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         await self.say()
         await self.say()
         self.assertEqual(self.events, [Failed(ERRORS["rate_limit"]), Failed(TROUBLE)])
+
+    def test_a_session_lasts_until_the_computer_starts_again(self):
+        self.assertEqual((self.memory().last, self.memory().before), (None, None))
+        self.memory().keep("monday")
+        self.assertEqual(self.memory().last, "monday")
+        self.assertEqual(self.memory().before, "monday")
+        # The computer was started again.
+        self.assertEqual(self.memory("second").last, None)
+        self.assertEqual(self.memory("second").before, "monday")
+        self.memory("second").keep("tuesday")
+        self.memory("second").keep("tuesday")
+        self.assertEqual(self.memory("second").last, "tuesday")
+        self.assertEqual(self.memory("second").before, "monday")
+        self.assertEqual(self.memory("third").before, "tuesday")
+
+    def test_a_file_it_cannot_read_means_a_new_session(self):
+        (self.tmp / "state").mkdir()
+        for text in ("", "only-an-id", "a\nb\nc\nd"):
+            (self.tmp / "state/last-session").write_text(text)
+            self.assertEqual(self.memory().last, None)
+
+    async def test_remembered_before_the_answer_ends(self):
+        self.start([SystemMessage(subtype="init", data={"session_id": "early"}), "wait", result()])
+        await self.say()
+        self.assertEqual(self.memory().last, "early")
+
+    async def test_a_session_that_is_gone_is_replaced_without_a_word(self):
+        self.start([delta("Jestem. "), result()], resume="gone")
+        with mock.patch.object(FakeClient, "gone", True), self.assertLogs("voice"):
+            await self.say()
+        self.assertEqual(self.events, [Sentence("Jestem."), TurnDone()])
+        self.assertEqual(self.memory().last, "abc")
+
+    async def test_a_failure_to_connect_does_not_forget_at_once(self):
+        FakeClient.broken = True
+        self.start([delta("Jestem. "), result()], resume="kept")
+        await self.say()
+        await self.say()
+        self.assertEqual(FakeClient.last.resumed, "kept")
+        self.assertEqual(self.events[0], Failed(TROUBLE))
 
     async def test_no_network_is_said_once(self):
         retry = [SystemMessage(subtype="api_retry", data={"attempt": n}) for n in (1, 2, 3, 4)]
@@ -152,14 +211,143 @@ class Brain(unittest.IsolatedAsyncioTestCase):
             await self.say()
         self.assertEqual(self.events, [Sentence("Jestem."), TurnDone()])
 
+    async def test_claude_can_reach_the_desktop(self):
+        with mock.patch.object(screen, "session", mock.AsyncMock(return_value={"NIRI_SOCKET": "/n"})):
+            self.start([result()])
+            await self.say()
+        self.assertEqual(FakeClient.last.options.env["NIRI_SOCKET"], "/n")
+
+    def desk(self):
+        """A screen with two monitors, and the list of what was done to it."""
+        done = []
+
+        async def hand(work):
+            work(mock.Mock(**{f"{a}.side_effect": lambda *v, a=a: done.append((a, *v)) for a in HAND}))
+
+        async def note(kind, value):
+            done.append((kind, value))
+
+        left = Monitor("DP-6", "left", True, 1440, 810, 0.75, (0, 0, 0.5, 1))
+        right = Monitor("HDMI-A-2", "right", False, 1440, 810, 0.75, (0.5, 0, 0.5, 1))
+        for name, fake in dict(
+            monitors=mock.AsyncMock(return_value=[left, right]),
+            picture=mock.AsyncMock(return_value=b"jpeg"),
+            keep=mock.AsyncMock(return_value=Path("/x.png")),
+            hand=hand,
+            write=lambda text: note("write", text),
+            press=lambda keys: note("press", keys),
+        ).items():
+            patch = mock.patch.object(screen, name, fake)
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch("voice.brain.SETTLE_SECONDS", 0)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return done
+
     async def test_screenshot(self):
         self.start([])
-        with mock.patch("voice.brain.capture", return_value=(b"png", Path("/x.png"))) as capture:
-            image, kept = (await self.tool("screenshot", keep=True))["content"]
-        capture.assert_called_once_with(False, True)
-        self.assertEqual((image["type"], image["data"], kept["text"]), ("image", "cG5n", "Saved as /x.png"))
-        with mock.patch("voice.brain.capture", side_effect=OSError("no display")):
+        self.desk()
+        image, where = (await self.tool("screenshot"))["content"]
+        self.assertEqual((image["type"], image["data"]), ("image", "anBlZw=="))
+        self.assertIn("DP-6, the left monitor, in use", where["text"])
+        self.assertEqual(len((await self.tool("screenshot", all_monitors=True))["content"]), 4)
+        self.assertIn("/x.png", (await self.tool("screenshot", keep=True))["content"][-1]["text"])
+        with mock.patch.object(screen, "picture", side_effect=OSError("no display")):
             self.assertTrue((await self.tool("screenshot"))["is_error"])
+
+    async def test_mouse(self):
+        self.start([])
+        done = self.desk()
+        seen = await self.tool("mouse", action="click", monitor="right", x=720, y=405, user_agreed=True)
+        self.assertIn("HDMI-A-2", seen["content"][1]["text"])
+        (move, x, y), click = done
+        self.assertEqual((move, round(x, 2), round(y, 2), click), ("move", 0.75, 0.5, ("click", "left", 1)))
+        done.clear()
+        await self.tool("mouse", action="double_click", monitor="left", x=1, y=1, user_agreed=True)
+        await self.tool("mouse", action="right_click", monitor="left", x=1, y=1, user_agreed=True)
+        await self.tool("mouse", action="scroll", monitor="left", x=1, y=1, direction="up", notches=99, user_agreed=True)
+        self.assertEqual(done[1::2], [("click", "left", 2), ("click", "right", 1), ("scroll", "up", 30)])
+        done.clear()
+        await self.tool("mouse", action="move", monitor="left", x=1, y=1, user_agreed=True)
+        await self.tool("mouse", action="drag", monitor="left", x=0, y=0, to_x=1439, to_y=809, user_agreed=True)
+        self.assertEqual([what for what, *_ in done], ["move", "drag"])
+
+    async def test_mouse_does_nothing_outside_the_picture_or_without_a_place(self):
+        self.start([])
+        done = self.desk()
+        for wrong in (
+            dict(monitor="right", x=1440, y=0),
+            dict(monitor="third", x=0, y=0),
+            dict(monitor="right", x=0),
+        ):
+            self.assertTrue((await self.tool("mouse", action="click", **wrong, user_agreed=True))["is_error"])
+        self.assertTrue((await self.tool("mouse", action="drag", monitor="left", x=0, y=0, user_agreed=True))["is_error"])
+        self.assertEqual(done, [])
+
+    async def test_the_real_mouse_and_keyboard_only_with_the_users_word(self):
+        self.start([])
+        done = self.desk()
+        for name, args in (("mouse", dict(action="click", monitor="left", x=1, y=1)), ("keyboard", dict(text="a"))):
+            for word in ({}, {"user_agreed": False}, {"user_agreed": "yes"}):
+                refused = await self.tool(name, **args, **word)
+                self.assertTrue(refused["is_error"])
+                self.assertIn("ask them", refused["content"][0]["text"])
+        self.assertEqual(done, [])
+
+    async def test_windows(self):
+        self.start([])
+        known = [windows.Window(4, "Notes", "editor", 7, True)]
+
+        async def act(*args):
+            return str(args)
+
+        async def read(window, find):
+            return f"{window.title} {find}"
+
+        with mock.patch.object(windows, "windows", mock.AsyncMock(return_value=known)):
+            self.session.windows.act, self.session.windows.read = act, read
+            self.assertEqual((await self.tool("windows"))["content"][0]["text"], "4: editor: Notes (in use)")
+            self.assertEqual((await self.tool("window_read", window="note"))["content"][0]["text"], "Notes ")
+            self.assertTrue((await self.tool("window_read", window="mail"))["is_error"])
+            done = await self.tool("window_act", element=3, action="type", text="x")
+            self.assertEqual(done["content"][0]["text"], "(3, 'type', 'x')")
+
+    async def test_drawing(self):
+        self.start([])
+        self.desk()
+        shapes = [{"kind": "label", "points": [[5, 5]], "text": "tu"}]
+        with mock.patch.object(draw, "show", mock.AsyncMock(return_value=12.0)) as show:
+            seen = (await self.tool("draw", monitor="right", shapes=shapes, seconds=12))["content"]
+            self.assertEqual((seen[0]["text"], seen[1]["type"]), ("Drawn for 12 seconds.", "image"))
+            self.assertIn("HDMI-A-2", seen[2]["text"])
+            self.assertEqual((show.await_args.args[0].name, *show.await_args.args[1:]), ("HDMI-A-2", shapes, 12))
+            self.assertTrue((await self.tool("draw", monitor="third", shapes=shapes, seconds=12))["is_error"])
+        with mock.patch.object(draw, "erase", mock.AsyncMock(side_effect=[1, 0])) as erase:
+            self.assertEqual((await self.tool("erase"))["content"][0]["text"], "Gone.")
+            self.assertIn("Nothing", (await self.tool("erase", monitor="left"))["content"][0]["text"])
+            self.assertEqual([call.args[0] and call.args[0].name for call in erase.await_args_list], [None, "DP-6"])
+
+    def test_the_hidden_desktop_comes_along_when_it_is_installed(self):
+        with mock.patch.dict(os.environ, PATH=str(self.tmp)):
+            self.assertEqual(options(self.tmp, "sonnet").mcp_servers, {})
+        program = self.tmp / "agent-workspace-linux"
+        program.write_text("#!/bin/sh\n")
+        program.chmod(0o755)
+        (self.tmp / "brave").symlink_to(program)
+        with mock.patch.dict(os.environ, PATH=str(self.tmp)):
+            opts = options(self.tmp, "sonnet")
+        server = opts.mcp_servers["hidden_desktop"]
+        self.assertEqual((server["command"], server["env"]["BROWSER_BIN"]), (str(program), str(self.tmp / "brave")))
+
+    async def test_keyboard(self):
+        self.start([])
+        done = self.desk()
+        await self.tool("keyboard", text="zażółć", user_agreed=True)
+        await self.tool("keyboard", keys="ctrl+t", user_agreed=True)
+        self.assertEqual(done, [("write", "zażółć"), ("press", "ctrl+t")])
+        self.assertTrue((await self.tool("keyboard", user_agreed=True))["is_error"])
+        self.assertTrue((await self.tool("keyboard", text="a", keys="b", user_agreed=True))["is_error"])
 
     async def test_without_questions_everything_runs_until_stop(self):
         self.start([])
@@ -191,8 +379,9 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.decision(free), self.decision(secret)), ("allow", "deny"))
         self.assertFalse(yes.done() or no.done())
         self.assertEqual([type(e) for e in self.events], [Ask, Ask])
-        self.session.answer(self.events[1].id, False)
-        self.session.answer(self.events[0].id, True)
+        # Each call is judged in a thread, so either question may come first.
+        for asked in self.events:
+            self.session.answer(asked.id, "rm x" not in asked.text)
         self.session.answer("99", True)
         await asyncio.gather(yes, no)
         self.assertEqual((self.decision(yes), self.decision(no)), ("allow", "deny"))

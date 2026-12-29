@@ -3,7 +3,7 @@ import unittest
 from voice.conversation import (
     Answer, Ask, Close, Conversation, Failed, Hush, Interrupt, Off, On, Open,
     Play, Say, Send, Sentence, Speech, SpeechStarted, Spoken, StartTimer, State,
-    Timeout, TurnDone, CancelTimer,
+    Timeout, TurnDone, CancelTimer, Write, Written,
 )  # fmt: skip
 
 
@@ -30,6 +30,74 @@ class Talk(unittest.TestCase):
         self.state(State.WAITING)
         self.assertEqual(self.do(Speech("Hej Claude")), [Open(False), Play("listening")])
         self.state(State.LISTENING)
+
+    # typing
+
+    def test_typed_makes_no_sound_and_wakes_nothing(self):
+        for rest in (State.WAITING, State.OFF):
+            self.c = Conversation(state=rest)
+            self.assertEqual(self.do(Written("ile to 2+2")), [Open(False), Send("ile to 2+2", True)])
+            self.state(State.THINKING)
+            self.assertEqual(self.do(Speech("stop"), Speech("to wszystko"), Timeout("still")), [])
+            self.assertEqual(self.do(Sentence("4"), TurnDone()), [Write("4"), Close()])
+            self.state(rest)
+
+    def test_typed_in_a_conversation_goes_on_with_it(self):
+        self.do(Speech("Hej Claude"))
+        self.assertEqual(self.do(Written("a")), [Send("a", True)])
+        self.assertEqual(self.do(Sentence("b"), TurnDone()), [Write("b")])
+        self.state(State.LISTENING)
+        self.assertIn(StartTimer("idle", 30), self.c.handle(Written("c")) + self.c.handle(TurnDone()))
+        self.assertEqual(self.do(Speech("d"), Timeout("question")), [Play("thinking"), Send("d")])
+        self.assertEqual(self.do(Sentence("e")), [Say("e")])
+
+    def test_typed_waits_for_the_question_and_the_answer(self):
+        self.do(Speech("Hej Claude"), Speech("raz"))
+        self.assertEqual(self.do(Written("dwa"), Written("trzy")), [])
+        self.assertEqual(self.do(Timeout("question")), [Play("thinking"), Send("raz")])
+        self.assertEqual(self.do(Sentence("R"), TurnDone()), [Say("R")])
+        self.assertEqual(self.do(Spoken()), [Send("dwa", True)])
+        self.assertEqual(self.do(TurnDone()), [Send("trzy", True)])
+        self.assertEqual(self.do(TurnDone()), [])
+        self.state(State.LISTENING)
+
+    def test_typed_is_not_lost_when_the_conversation_ends(self):
+        self.do(Speech("Hej Claude"), Speech("raz"), Timeout("question"), Written("dwa"))
+        self.assertEqual(self.do(Speech("to wszystko"))[-2:], [Open(False), Send("dwa", True)])
+        self.do(TurnDone())
+        self.state(State.WAITING)
+
+    def test_waking_while_it_writes(self):
+        self.do(Written("a"))
+        self.assertEqual(self.do(Speech("Hej Claude, która godzina?")), [Play("thinking")])
+        self.assertEqual(self.do(Sentence("b"), TurnDone()), [Write("b"), Send("która godzina?")])
+        self.assertEqual(self.do(Sentence("Piąta."), TurnDone(), Spoken()), [Say("Piąta."), Play("listening")])
+        self.do(Speech("to wszystko"), Written("a"), Speech("Hej Claude"))
+        self.assertEqual(self.do(TurnDone()), [Play("listening")])
+        self.state(State.LISTENING)
+
+    def test_switching_the_microphone_leaves_the_typed_turn_alone(self):
+        self.do(Written("a"))
+        self.assertEqual(self.do(Off()), [])
+        self.assertEqual(self.do(Speech("Hej Claude")), [])
+        self.assertEqual(self.do(On(), Off(), Sentence("b"), TurnDone()), [Write("b"), Close()])
+        self.state(State.OFF)
+
+    def test_typed_stop(self):
+        self.assertEqual(self.do(Written("stop")), [])
+        self.assertEqual(self.do(Written("a"), Written("b"), Written("stop"))[-2:], [Interrupt(), Close()])
+        self.state(State.WAITING)
+        self.ask_question()
+        self.assertEqual(self.do(Sentence("x"), Written("stop")), [Say("x"), Hush(), Interrupt()])
+        self.state(State.LISTENING)
+
+    def test_a_question_about_consent_is_written_and_answered_there(self):
+        self.do(Written("a"))
+        self.assertEqual(self.do(Ask("1", "Usunąć?"), Ask("2", "I to?")), [Write("Usunąć?")])
+        self.assertEqual(self.do(Speech("tak")), [])
+        self.assertEqual(self.do(Written("tak")), [Answer("1", True), Write("I to?")])
+        self.assertEqual(self.do(Timeout("confirm")), [Answer("2", False)])
+        self.assertEqual(self.do(Failed("Błąd.")), [Write("Błąd."), Close()])
 
     # listening
 

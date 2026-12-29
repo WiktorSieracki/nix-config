@@ -17,7 +17,8 @@ from urllib.parse import unquote, urlparse
 # Nothing here changes a thing or sends one out. A web page does the latter:
 # its address can carry what was read before.
 # A skill may run commands while it loads, so it asks too.
-FREE = {"WebSearch", "ToolSearch", "TodoWrite", "mcp__voice__screenshot", "mcp__voice__use_model"}
+FREE = {"WebSearch", "ToolSearch", "TodoWrite", "mcp__voice__screenshot", "mcp__voice__use_model",
+        "mcp__voice__windows", "mcp__voice__window_read", "mcp__voice__draw", "mcp__voice__erase"}  # fmt: skip
 SEARCH = {"Grep", "Glob"}
 FILES = {"Read", "Edit", "Write", "NotebookEdit"}
 

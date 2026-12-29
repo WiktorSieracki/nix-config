@@ -19,6 +19,21 @@ def plain(text: str) -> str:
     return " ".join(text.split())
 
 
+class Paragraphs:
+    """For an answer that is read, not heard: as it is, a paragraph at a time."""
+
+    def __init__(self):
+        self.buffer = ""
+
+    def feed(self, text: str) -> list[str]:
+        *done, self.buffer = (self.buffer + text).split("\n")
+        return [line.rstrip() for line in done if line.strip()]
+
+    def flush(self) -> list[str]:
+        rest, self.buffer = self.buffer.rstrip(), ""
+        return [rest] if rest.strip() else []
+
+
 class Sentences:
     def __init__(self):
         self.buffer = ""

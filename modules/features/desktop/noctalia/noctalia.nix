@@ -234,6 +234,13 @@
             ];
 
             right = [
+              # The voice assistant's state and history, and an eraser for its
+              # drawings. Ships with the `voice` feature; empty slot elsewhere.
+              # First, so that its changing width moves nothing else here.
+              {
+                id = "plugin:voice";
+                defaultSettings = {};
+              }
               # Tailscale devices online/offline. The plugin ships with the
               # `tailnet-devices` feature; empty slot elsewhere.
               {

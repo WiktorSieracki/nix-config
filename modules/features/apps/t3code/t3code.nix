@@ -227,6 +227,10 @@
   # session environment and was measured falling back to X11 (dying on
   # `Missing X server or $DISPLAY`) when `XDG_SESSION_TYPE` was unset, which a
   # launcher entry cannot guarantee. The explicit flag needs no session state.
+  #
+  # `--force-renderer-accessibility` puts the window's contents on the AT-SPI
+  # bus, where the `voice` assistant reads and presses them without taking the
+  # user's mouse. Electron does not do it by itself when the bus is on.
   t3codeAppFor = pkgs: let
     full = t3codeFor pkgs;
   in
@@ -241,7 +245,7 @@
           --setenv=T3CODE_HOME="$home" \
           --setenv=T3CODE_PORT=3799 \
           --setenv=SSL_CERT_FILE=${caBundle} \
-          -- ${full}/bin/t3code-desktop --ozone-platform=wayland "$@"
+          -- ${full}/bin/t3code-desktop --ozone-platform=wayland --force-renderer-accessibility "$@"
       '';
     };
 in {
@@ -448,7 +452,7 @@ in {
       wrapper = machine.succeed("command -v t3code-desktop").strip()
       machine.succeed(f"grep -q 'T3CODE_HOME=' {wrapper}")
       machine.succeed(f"grep -q 'T3CODE_PORT=3799' {wrapper}")
-      machine.succeed(f"grep -q -- '--ozone-platform=wayland' {wrapper}")
+      machine.succeed(f"grep -q -- '--ozone-platform=wayland --force-renderer-accessibility' {wrapper}")
 
       # The app's backend only gets reaped with the app because the wrapper
       # launches into a transient user *service*. A plain exec (or a --scope)
