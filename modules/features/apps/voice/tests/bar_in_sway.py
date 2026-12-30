@@ -96,7 +96,7 @@ async def main():
         sessions.append(FakeSession(emit, resume))
         return sessions[-1]
 
-    history = History(RUNTIME / "history.jsonl")
+    history = History(RUNTIME / "history.jsonl", "boot")
     for n in range(12):
         history.add("claude" if n % 2 else "you", f"Starszy wpis {n}")
     service = Service(FakeEars(), FakeMouth(), new, history, FakeMicrophone(), FakeSpeaker())

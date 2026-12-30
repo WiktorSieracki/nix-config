@@ -90,6 +90,11 @@ tool result, and Claude then asks to read a file; the plain list fits.
 - The history is `~/.local/state/voice/history.jsonl`, mode 0600, the newest 200
   entries. It never leaves the computer by itself; the conversation with Claude
   does, as before. `plugin:voice getStatus` gives numbers only, no words.
+- Its first line is the boot id. After a start of the computer the panel is empty,
+  like the conversation, and the old file becomes `history-before.jsonl` until the
+  start after that. Until 2026-12-30 only the session was new and the panel still
+  showed the old entries, which looked like the old conversation. The feature test
+  restarts the service and then the whole machine.
 - A quickshell `Socket` that failed to connect once ignores `connected = true`
   from then on. The plugin makes a new one for every try, or it would miss a
   service that starts after the bar.
@@ -253,3 +258,10 @@ Simulated microphone, real models and real Claude (Sonnet):
 
 False wakes: none in 333 minutes of Polish audiobooks (LibriVox: Zapolska,
 Reymont), measured with threshold 0.5.
+
+## 2026-12-30 — the wake test failed on one CI runner
+
+`test_wake_with_a_question` is the same sound on every run, but the models round
+differently on another processor. With changes of that kind the sentence came out as
+"Okej, Klot" in 4 of 24 tries, and no other spelling was safe either. The test now
+says five spellings and wants two of them to wake.

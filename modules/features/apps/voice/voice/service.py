@@ -293,7 +293,7 @@ async def serve(socket: Path, models: Path):
         last = memory.before if before else memory.last
         return Session(emit, options(home, os.environ.get("VOICE_MODEL", "sonnet"), last, asks), memory)
 
-    service = Service(Ears(models), Mouth(models), new_session, History(state / "history.jsonl"))
+    service = Service(Ears(models), Mouth(models), new_session, History(state / "history.jsonl", memory.boot))
     log.info("models loaded in %.1f s", time.monotonic() - started)
     await service.run(socket)
     raise SystemExit(1)

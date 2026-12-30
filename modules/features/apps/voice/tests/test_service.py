@@ -104,7 +104,7 @@ class Whole(unittest.IsolatedAsyncioTestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        history = History(self.tmp / "history.jsonl")
+        history = History(self.tmp / "history.jsonl", "boot")
         self.s = Service(FakeEars(), FakeMouth(), new, history, FakeMicrophone(), FakeSpeaker())
         for work in (self.s.listen(), self.s.talk()):
             self.addCleanup(asyncio.create_task(work).cancel)
@@ -232,20 +232,44 @@ class Whole(unittest.IsolatedAsyncioTestCase):
         self.s.write_down("Dwa.")
         self.s.act(Send(f"{CUT_IN}Dwa.]\ndalej"))
         self.s.write_down("Dwa.")
-        kept = History(self.tmp / "history.jsonl")
+        kept = History(self.tmp / "history.jsonl", "boot")
         texts = [(e["who"], e["text"]) for e in kept.entries]
         self.assertEqual(texts, [("you", "opowiedz coś."), ("claude", "Raz. Dwa."), ("you", "dalej"), ("claude", "Dwa.")])
         self.assertEqual((self.tmp / "history.jsonl").stat().st_mode & 0o777, 0o600)
 
+    def test_the_history_goes_on_until_the_computer_starts_again(self):
+        path, words = self.tmp / "h", lambda history: [e["text"] for e in history.entries]
+        History(path, "monday").add("you", "raz")
+        # Only the service was started again.
+        same = History(path, "monday")
+        self.assertEqual(words(same), ["raz"])
+        same.add("claude", "dwa")
+        self.assertEqual(words(History(path, "monday")), ["raz", "dwa"])
+        # The computer was started again. Nothing was said yet, twice.
+        for _ in range(2):
+            self.assertEqual(words(History(path, "tuesday")), [])
+        self.assertEqual(History(path, "tuesday").add("you", "trzy")["id"], 1)
+        self.assertEqual(words(History(path, "tuesday")), ["trzy"])
+        # What was said before is out of the panel, not gone.
+        old = self.tmp / "h-before"
+        self.assertEqual([e["text"] for e in map(json.loads, old.read_text().splitlines()) if "text" in e], ["raz", "dwa"])
+        self.assertEqual(old.stat().st_mode & 0o777, 0o600)
+
+    def test_a_history_from_before_it_knew_about_starts_is_an_old_one(self):
+        line = '{"id": 7, "time": 1, "who": "you", "text": "dawno"}\n'
+        (self.tmp / "h").write_text(line)
+        self.assertEqual(History(self.tmp / "h", "boot").entries, [])
+        self.assertEqual((self.tmp / "h-before").read_text(), line)
+
     async def test_the_history_stays_small_and_survives_a_broken_file(self):
-        history = History(self.tmp / "h")
+        history = History(self.tmp / "h", "boot")
         for n in range(MOST + 5):
             history.add("you", str(n))
-        self.assertEqual(len(History(self.tmp / "h").entries), MOST)
-        self.assertEqual(History(self.tmp / "h").add("you", "x")["id"], MOST + 6)
+        self.assertEqual(len(History(self.tmp / "h", "boot").entries), MOST)
+        self.assertEqual(History(self.tmp / "h", "boot").add("you", "x")["id"], MOST + 6)
         (self.tmp / "h").write_text("{")
         with self.assertLogs("voice", "WARNING"):
-            self.assertEqual(History(self.tmp / "h").entries, [])
+            self.assertEqual(History(self.tmp / "h", "boot").entries, [])
 
     async def test_stop_cuts_and_old_news_is_dropped(self):
         await self.hear("Hej Claude, opowiedz bajkę")

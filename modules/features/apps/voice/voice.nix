@@ -180,10 +180,12 @@ in {
   flake.featureTests.voice = {
     # The models need more than the 1 GiB of a test machine.
     extraNixosModules = [
-      {
+      ({pkgs, ...}: {
         virtualisation.memorySize = 3072;
         virtualisation.cores = 2;
-      }
+        environment.systemPackages = [pkgs.python3];
+        environment.etc."panel.py".source = ./tests/panel.py;
+      })
     ];
     testScript = ''
       def voice(word):
@@ -196,6 +198,21 @@ in {
       machine.sleep(5)
       restarts = machine.succeed("su - tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user show -P NRestarts voice'")
       assert restarts.strip() == "0", restarts
+
+      # One conversation from one start of the computer to the next.
+      def history(send=""):
+          machine.wait_until_succeeds("su - tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) voice status'", timeout=120)
+          return machine.succeed(f"python3 /etc/panel.py /run/user/$(id -u tester)/voice.sock {send}")
+
+      assert history() == ""
+      assert "przed" in history("przed")
+      machine.succeed("su - tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart voice'")
+      assert "przed" in history(), "a restart of the service lost the history"
+      machine.shutdown()
+      machine.start()
+      machine.wait_for_unit("multi-user.target")
+      assert history() == "", "the history is still there after a restart of the computer"
+      assert "po" in history("po")
     '';
   };
 
