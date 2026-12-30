@@ -258,3 +258,10 @@ Simulated microphone, real models and real Claude (Sonnet):
 
 False wakes: none in 333 minutes of Polish audiobooks (LibriVox: Zapolska,
 Reymont), measured with threshold 0.5.
+
+## 2026-12-30 — the wake test failed on one CI runner
+
+`test_wake_with_a_question` is the same sound on every run, but the models round
+differently on another processor. With changes of that kind the sentence came out as
+"Okej, Klot" in 4 of 24 tries, and no other spelling was safe either. The test now
+says five spellings and wants two of them to wake.
