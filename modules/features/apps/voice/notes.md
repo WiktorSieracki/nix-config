@@ -90,6 +90,11 @@ tool result, and Claude then asks to read a file; the plain list fits.
 - The history is `~/.local/state/voice/history.jsonl`, mode 0600, the newest 200
   entries. It never leaves the computer by itself; the conversation with Claude
   does, as before. `plugin:voice getStatus` gives numbers only, no words.
+- Its first line is the boot id. After a start of the computer the panel is empty,
+  like the conversation, and the old file becomes `history-before.jsonl` until the
+  start after that. Until 2026-12-30 only the session was new and the panel still
+  showed the old entries, which looked like the old conversation. The feature test
+  restarts the service and then the whole machine.
 - A quickshell `Socket` that failed to connect once ignores `connected = true`
   from then on. The plugin makes a new one for every try, or it would miss a
   service that starts after the bar.
