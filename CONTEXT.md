@@ -106,6 +106,12 @@ real **Host** its role and hardware with `flake.machines.<host>`. Facts about a
 project belong in that project's own instructions.
 _Avoid_: system prompt, host notes.
 
+**Usage history** (feature `usage-history`):
+What programs and services on one **Host** used and when each program was last
+used, kept there for a limited time. Names, times and amounts only. `doctor`
+says what is wrong now, the usage history what has been going on.
+_Avoid_: telemetry, monitoring, tracking, metrics.
+
 **Core** (floor):
 The irreducible minimum of the system, present in *every* feature test and every
 "ambient" host (boot, nix, network, locale, nix-ld) — what remains after the
