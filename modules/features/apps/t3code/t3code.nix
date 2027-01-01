@@ -525,6 +525,13 @@ in {
     '';
   };
 
+  # An agent that restarts the server ends its own session, in the middle of
+  # whatever it was doing.
+  flake.agentFacts.t3code-server = _: [
+    "T3 Code runs as the user service `t3code.service`, and its agents are child processes of it. Restarting or stopping it ends your own session: never do it unless the user asks."
+    "Work that must outlive your session, or a system switch that may restart T3 Code, belongs in a unit of its own: `systemd-run --user --unit=<name> --collect <command>`, then read it with `journalctl --user -u <name>`."
+  ];
+
   flake.featureMeta.t3code-server = {
     requires = ["tailscale"];
     kind = "service";

@@ -68,6 +68,10 @@
     ];
   };
 
+  flake.agentFacts.desktop = _: [
+    "A window you open appears in the user's own session and takes the focus. Test graphical programs in a virtual machine or a hidden display."
+  ];
+
   flake.featureMeta.desktop = {
     requires = [];
     kind = "service";

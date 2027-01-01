@@ -110,6 +110,10 @@
     };
   };
 
+  flake.agentFacts.nix = _: [
+    "NixOS: a missing program is one `nix run nixpkgs#<package>` away. There is no `/bin/bash`, start scripts with `#!/usr/bin/env bash`."
+  ];
+
   # Nix daemon config + dev toolchain (alejandra, nixd, nh, manix, comma…).
   # kind `config`: the feature mainly sets nix.settings; the installed CLIs
   # are a bonus. No user-level deps.
