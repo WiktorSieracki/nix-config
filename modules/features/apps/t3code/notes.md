@@ -949,3 +949,33 @@ the override would make the UA claim a different one than the browser really
 is. `server-browser-extension-windows.patch` only had to make room for upstream's new
 `colorScheme` in `adoptPopup`. `native/resource-monitor/Cargo.lock` unchanged
 since 0.1.8, so nixpkgs' `cargoHash` still holds.
+
+## 2027-01-01 — who gives up memory first (`memory.nix`, #192)
+
+T3 Code limits its agents as if the machine were theirs: `MemoryMax` on
+`app-t3code-agents.slice` is all RAM but 4 GiB, or 75 % on a small machine
+(26.5 of 30.5 GiB on the desktop, 2.8 of 3.7 on the VPS).
+
+- **Agents together, on hosts with the `t3code` app:** `MemoryMax=60%` of RAM and
+  `MemorySwapMax=25%` of swap on the parent, `app-t3code.slice`. T3 sets no
+  memory limit there, its own limit sits below ours, and the lower one counts.
+  The swap limit stops agents from going on in swap and slowing everything down.
+  The VPS has the server without the app, so it keeps T3's limit only.
+- **No `MemoryHigh`.** With `MemoryHigh=50%` as well, the kernel throttled the
+  slice so hard that the memory hog never reached `MemoryMax`: nothing was killed
+  in 120 s. In real use every agent would crawl and the one at fault would live.
+- **Protection** (`MemoryLow`): 3G for `user@` and its parents, 1536M for the
+  server (and `app.slice`), 512M for `system.slice` with 256M each for
+  `tailscaled` and `sshd`, 1G for the session on hosts with the app.
+- **OOM scores:** the server, the user manager and `tailscaled` get -900, other
+  user units 200. T3 sets its agents to 300 itself, so they do not inherit the
+  server's protection.
+- **After a switch:** it changes `t3code.service` and so restarts it, which ends
+  running agent turns. `user@` is never restarted by a switch, so its OOM score
+  counts only after the next boot, and until then the server cannot get -900.
+- **Not `t3 service protect`:** it writes to `/etc/systemd/system`, which NixOS
+  owns.
+- **Testing:** `checks.t3code-memory`. NixOS tests set `vm.panic_on_oom`, so the
+  first kill panicked the VM; that test alone turns it off. The user manager in
+  the VM does not find `sleep` on its `PATH` (status 203/EXEC), so the test
+  starts it by full store path.
