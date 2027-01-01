@@ -1,6 +1,8 @@
 # Keeps the SHA-pinned `uses:` references in .github/workflows current.
 # Every action is pinned to a full commit SHA with a trailing `# vX.Y.Z`
 # comment (supply-chain hardening); Dependabot bumps both together.
+# claude-code-action is pinned to a commit of its main branch instead, and
+# Dependabot moves it to the newest one.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -11,5 +13,10 @@ updates:
     # PR, and a PR left open was replaced by the next bump of the same action
     # (#43 -> #53), so they piled up instead of landing.
     groups:
+      # On its own, so that the weekly update can merge it (see
+      # .claude/skills/weekly-update): it brings the newest Opus to the review.
+      claude-code-action:
+        patterns: ["anthropics/claude-code-action"]
       actions:
         patterns: ["*"]
+        exclude-patterns: ["anthropics/claude-code-action"]
