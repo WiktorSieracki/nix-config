@@ -99,6 +99,13 @@ command `main-agent` and `Mod+C` open it; it gets the shared instructions
 (`AI/AGENTS.md`). Other agents stay ordinary features next to it.
 _Avoid_: assistant, default AI.
 
+**Machine facts** (`/etc/agents/machine.md`, feature `machine-facts`):
+What every agent is told about the computer it runs on, generated from the
+configuration. A **feature** adds a line with `flake.agentFacts.<feature>`, a
+real **Host** its role and hardware with `flake.machines.<host>`. Facts about a
+project belong in that project's own instructions.
+_Avoid_: system prompt, host notes.
+
 **Core** (floor):
 The irreducible minimum of the system, present in *every* feature test and every
 "ambient" host (boot, nix, network, locale, nix-ld) — what remains after the

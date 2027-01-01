@@ -130,6 +130,11 @@ for the full model; the harness lives in `modules/feature-tests.nix`. Key pieces
   `niriWindowRules` are simply ignored without it.
 - **menu** — `Mod+Shift+Space` lists every action of the system. A feature adds its
   own with `flake.menuEntries.<feature>` (`modules/features/menu/notes.md`).
+- **machine facts** — every agent session loads a generated
+  `/etc/agents/machine.md` (host, hardware, login shell, what not to do here). A
+  feature adds a line with `flake.agentFacts.<feature>`, a host describes itself
+  in `flake.machines.<host>`
+  (`modules/features/programming/AI/machine-facts/notes.md`).
 - **live sandbox (Tier-1-live)** — the same minimal VM, but *booted* and driven
   by the agent instead of asserted headlessly: `modules/hosts/sandbox/`
   generates `sandbox-base` (feature absent — the red state) plus one
