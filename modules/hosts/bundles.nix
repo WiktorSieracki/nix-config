@@ -28,9 +28,10 @@
 
   config.flake.bundles = {
     # The starting point of every machine, with or without a screen: shell, git,
-    # network and one agent in the terminal (which one: main-agent.nix adds it).
+    # the usual command line tools, network and one agent in the terminal (which
+    # one: main-agent.nix adds it).
     base = {
-      system = ["nix" "sops" "tailscale"];
+      system = ["cli-tools" "nix" "sops" "tailscale"];
       user = ["fish" "git" "ssh" "local-skills"];
     };
 
