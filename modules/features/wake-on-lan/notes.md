@@ -48,6 +48,8 @@
 - Tailscale runs as Always-on VPN (`settings put secure always_on_vpn_app
   com.tailscale.ipn`) and Termux/Termux:Boot/Tailscale are on the Doze
   whitelist (`dumpsys deviceidle whitelist +<pkg>`).
+- Its Tailscale key must not run out, or the desktop cannot be woken from outside:
+  key expiry is off for it in the admin console (`../tailscale/notes.md`).
 - After a phone reboot with a screen-lock PIN, nothing app-level starts until
   the first unlock (credential-encrypted storage): Tailscale stays offline and
   Termux:Boot does not run (even after the unlock the boot script did not run;
