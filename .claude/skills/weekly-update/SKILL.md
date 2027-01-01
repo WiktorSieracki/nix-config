@@ -55,11 +55,15 @@ an open PR with the reason written on it; and Todoist says what the user has to 
    PR, update that branch and run its full tests again. Leave open, and explain on
    the PR, anything that needs hardware to verify (NVIDIA, Ollama on the GPU) or
    that migrates user data one way.
-6. **Tell the user**, in Polish, with the `todo` skill. Keep at most one open task
+6. **Check this machine.** Run `doctor` on the VPS, without host names: it has no
+   ssh access to the others. Put every failure into the report below, with its
+   command. Do not run those commands; they are for the user.
+7. **Tell the user**, in Polish, with the `todo` skill. Keep at most one open task
    for this routine, and update it instead of adding another:
    - something merged: "Zrób `nh os switch` na desktopie i laptopie", with the
      notable version changes, the risks and what to look at after the switch;
    - something needs a decision: name it and link the PR;
+   - `doctor` found a failure: name it and its command;
    - nothing to do: no task.
    End the thread with the same summary: merged, left open and why, what to do.
 
