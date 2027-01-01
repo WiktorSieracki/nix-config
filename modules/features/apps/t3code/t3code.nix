@@ -387,8 +387,9 @@ in {
             # from opening a plain ws:// backend.
             ExecStart = "${lib.getExe t3} serve --host 127.0.0.1 --port 3773 --no-browser --tailscale-serve";
             WorkingDirectory = "%h";
-            # tailscaled is a *system* unit, so a user unit cannot order against it.
-            # `tailscale serve` fails until the tailnet is up, so retry instead.
+            # For crashes only. A tailnet that is not up yet does not end the
+            # server: it starts locally and tries Serve again every 30 s
+            # (notes.md, #78).
             Restart = "on-failure";
             RestartSec = 10;
             # A user unit inherits nothing from the login shell, so this is the
@@ -528,9 +529,8 @@ in {
   flake.featureMeta.t3code-server = {
     requires = ["tailscale"];
     kind = "service";
-    # The unit's whole job is to publish itself on a tailnet. A VM has no tailnet
-    # to join, so `tailscale serve` — and with it the service — cannot come up;
-    # the feature test guards eval, the unit being installed, and the CLI.
+    # A VM has no tailnet to join: publishing runs against a stand-in for the
+    # `tailscale` client, the rest of the server is the real one.
     runtimeUntestable = true;
     provides = {
       userBins = ["t3"];
@@ -547,9 +547,54 @@ in {
   # of the providers it spawns — and that single variable is the difference
   # between Antigravity answering and every turn failing as a 502 (notes.md).
   flake.featureTests.t3code-server = {
-    # nodejs_26 is the Node that `t3` runs on.
-    extraNixosModules = [({pkgs, ...}: {environment.systemPackages = [pkgs.jq pkgs.curl pkgs.nodejs_26];})];
+    extraNixosModules = [
+      ({
+        lib,
+        pkgs,
+        ...
+      }: {
+        environment.systemPackages = [
+          # nodejs_26 is the Node that `t3` runs on.
+          pkgs.jq
+          pkgs.curl
+          pkgs.nodejs_26
+          # Shadows the real client, which has no tailnet to talk to here.
+          (lib.hiPrio (pkgs.writeShellApplication {
+            name = "tailscale";
+            runtimeInputs = [pkgs.coreutils pkgs.jq];
+            text = builtins.readFile ./fake-tailscale.sh;
+          }))
+        ];
+        systemd.tmpfiles.rules = ["d /var/lib/fake-tailscale 0777 - - -"];
+      })
+    ];
     testScript = ''
+      # The tailnet is down when the server starts, as at most boots (#78). The
+      # server has to come up locally anyway, and publish itself on its own once
+      # the tailnet is there: nothing restarts the unit, because it never fails.
+      fake = "/var/lib/fake-tailscale"
+
+      def published():
+          status, out = machine.execute(f"cat {fake}/serve.json")
+          return out if status == 0 else ""
+
+      machine.wait_for_unit("t3code.service", "tester")
+      machine.wait_until_succeeds("curl -sf http://127.0.0.1:3773/.well-known/t3/environment", timeout=120)
+      machine.wait_until_succeeds(f"grep -q 'exit=1' {fake}/calls", timeout=60)
+      machine.wait_until_succeeds("journalctl | grep -qE 'Tailscale Serve left off|Failed to configure Tailscale Serve'", timeout=60)
+      assert not published(), "the fake tailnet is down, yet something is published"
+      pid = machine.succeed("systemctl --user --machine=tester@ show -P MainPID t3code.service")
+      # A round of the server's 30 s loop goes by with the tailnet still down: the
+      # first failed retry must not be the last one.
+      machine.wait_until_succeeds(f"test $(grep -c 'exit=1' {fake}/calls) -ge 2", timeout=60)
+
+      machine.succeed(f"touch {fake}/up")
+      machine.wait_until_succeeds(f"grep -q 'http://127.0.0.1:3773' {fake}/serve.json", timeout=60)
+      machine.wait_until_succeeds("journalctl | grep -q 'Tailscale Serve repaired'", timeout=30)
+      assert pid == machine.succeed("systemctl --user --machine=tester@ show -P MainPID t3code.service")
+      print(machine.succeed(f"cat {fake}/calls"))
+      print(machine.succeed("journalctl | grep 'Tailscale Serve'"))
+
       unit = "/home/tester/.config/systemd/user/t3code.service"
       machine.succeed(
           f"grep -q 'Environment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt' {unit}"

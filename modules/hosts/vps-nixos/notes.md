@@ -56,7 +56,9 @@ vps-nixos cx33` (server powered off) once it's back. Booted BIOS, disk
    that the `tailscale` feature sets via `tailscaled-set.service`, and
    t3code's `tailscale serve` then fails with `permission-denied` — while the
    unit stays `active`, it just logs "Failed to configure Tailscale Serve"
-   (measured 2026-11-01). Fix after the fact:
+   (measured 2026-11-01). The other cause of `permission-denied` is a directory
+   published with `tailscale serve --set-path … <dir>`: see
+   `modules/features/gazeta/notes.md`. Fix a reset operator after the fact:
    `sudo systemctl restart tailscaled-set; systemctl --user restart t3code`.
    Then `tailscale serve status` shows `https://vps-nixos.<tailnet>.ts.net`; `journalctl --user -u t3code`
    prints the pairing URL/token (`t3 pair` mints a new one).
