@@ -48,6 +48,10 @@ in {
   };
   config.flake.cuaDriverPackage = package;
 
+  # Upstream has no binary cache. The wrapper is cheap to build, the Rust
+  # program under it takes 20 minutes.
+  config.flake.cachePackages.cua-driver = upstream;
+
   config.flake.modules.nixos.cua-driver = {
     # The AT-SPI bus: without it `org.a11y.Bus` is not activatable and the
     # driver can read no accessibility tree, which is its main way to act in the
