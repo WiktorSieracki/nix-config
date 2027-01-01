@@ -3,7 +3,7 @@
   lib,
   ...
 }: let
-  inherit (config.flake) agentSkillsLib featureMeta;
+  inherit (config.flake) agentSkillsLib featureMeta programNames;
   inherit (config.flake.meta.programs) terminal;
 
   # Command → feature that brings it, and every feature under its own name.
@@ -12,6 +12,14 @@
   in
     lib.listToAttrs (lib.concatMap (f: map (name: lib.nameValuePair name f) ([f] ++ bins f))
       (lib.filter (f: featureMeta ? ${f}) enabled));
+
+  # Copies, not links: Python looks for modules next to the resolved script.
+  scripts = pkgs:
+    pkgs.runCommand "crash-report" {} ''
+      mkdir $out
+      cp ${./crash_report.py} $out/crash_report.py
+      cp ${programNames} $out/program_names.py
+    '';
 in {
   # A crashed program raises a notification with a button that hands the crash
   # to an agent. Idea: omarchy-crash-watch.
@@ -28,7 +36,7 @@ in {
       Unit.Description = "Offer to find out why a program crashed";
       Install.WantedBy = ["default.target"];
       Service = {
-        ExecStart = "${lib.getExe pkgs.python3Minimal} ${./crash_report.py}";
+        ExecStart = "${lib.getExe pkgs.python3Minimal} ${scripts pkgs}/crash_report.py";
         Environment = [
           # The buttons start the user's own programs (t3, main-agent), so this
           # is the PATH of a login.
@@ -101,7 +109,7 @@ in {
 
   perSystem = {pkgs, ...}: {
     checks.crash-report-unit = pkgs.runCommand "crash-report-unit" {nativeBuildInputs = [pkgs.python3];} ''
-      cp ${./crash_report.py} crash_report.py
+      cp ${scripts pkgs}/*.py .
       cp ${./test_crash_report.py} test_crash_report.py
       HOME=$PWD python3 -m unittest -v test_crash_report 2>&1 | tee $out
     '';

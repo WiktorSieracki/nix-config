@@ -7,13 +7,14 @@ good. Nothing leaves this process until the first button is pressed.
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+
+from program_names import AGENT_CGROUP, package_name, program_name
 
 COREDUMP = "MESSAGE_ID=fc2e22bc6ee647b6b90729ab34a250b1"
 FIELDS = [
@@ -27,11 +28,7 @@ FIELDS = [
     "COREDUMP_TIMESTAMP",
 ]
 QUIET_SECONDS = 60
-# Programs agents start while testing crash on purpose or in unfinished setups.
-AGENT_CGROUP = "/app-t3code-agents"
 MAX_TRACE_LINES = 80
-# One file that runs many programs; the process name says which one it was.
-SHARED_BINARY = re.compile(r"coreutils|busybox|bash|node|electron|java|python[\d.]*")
 CHECKOUT = Path.home() / ".config/nix-config"
 
 
@@ -40,21 +37,6 @@ def text(value):
     if isinstance(value, list):
         return bytes(value).decode(errors="replace")
     return value or ""
-
-
-def program_name(exe, comm):
-    """`.spotify-wrapped` and `spotify` are the same program to a person."""
-    name = os.path.basename(exe) or comm
-    name = re.sub(r"^\.(.+?)-wrapped_*$", r"\1", name)
-    if comm and SHARED_BINARY.fullmatch(name):
-        return comm
-    return name or "unknown"
-
-
-def package_name(exe):
-    """/nix/store/<hash>-todoist-electron-9.20.0-extracted/… → todoist-electron"""
-    found = re.match(r"/nix/store/[a-z0-9]{32}-([^/]+)", exe)
-    return re.sub(r"-\d.*$", "", found[1]) if found else ""
 
 
 def feature_of(program, package, features):
