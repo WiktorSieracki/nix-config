@@ -2,6 +2,7 @@
   "system": [
     "@base",
     "cachix",
+    "doctor",
     "ssh-server",
     "pre-commit",
     "python",
