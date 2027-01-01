@@ -38,3 +38,18 @@ Firefox 155. Raising that pref would be cargo cult.
 **2026-12-29** — `pywalfox-native` failed in `pythonMetadataCheckPhase` ("No package metadata was found").
 nixpkgs now compares a Python package's `pname` with the project name in its metadata, and upstream's is `pywalfox`.
 `firefox.nix` overrides the `pname`; drop it once nixpkgs fixes the package (tracked in NixOS/nixpkgs#608011).
+
+**2027-01-01** — YouTube quality: `youtube-auto-hd-fps`, 1440p or the best below it, without a click.
+Chosen over `youtube-high-definition`, which asks for `<all_urls>` and had its last release in 2024-08.
+Ours reads YouTube's sites and cookies only. Its default quality follows the screen height
+(1080p on the desktop's monitors), hence the explicit setting. Three Firefox 162 traps shape the module:
+
+- *Manifest V3 sites.* An extension linked into the profile (`extensions.packages`) gets no access to
+  its sites, not even after "Enable" in about:addons: Firefox grants them on install only. It looks
+  enabled and does nothing. A policy install (`globalExtensions`) counts as an install.
+- *`extensions.settings` is unsafe here.* Home Manager then sets `ExtensionStorageIDB.enabled = false`
+  for the whole browser, and Bitwarden, uBlock Origin and the rest stop seeing their stored data.
+  We write `storage.js` ourselves and Firefox imports it into IndexedDB, for this extension only.
+- *The import runs once*, and on a fresh install only with `keepStorageOnUninstall`. A later change of
+  the quality in `firefox.nix` therefore does not reach an existing profile: change it in the
+  extension's popup, or remove the extension in about:addons and restart Firefox.
