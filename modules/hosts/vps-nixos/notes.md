@@ -118,6 +118,23 @@ on 127.0.0.1:3773 and waits for `tailscale up`). It boots the kernel directly,
 so the GRUB BIOS/ESP install is only exercised by the real first boot — if the
 VPS doesn't come up, check the provider's console for the GRUB stage first.
 
+## Restarting by itself
+
+**2027-01-01** — `self-restart.nix`: a kernel panic restarts the VPS after 10 s,
+and the hardware watchdog restarts it when PID 1 hangs for 20 s. Before, it would
+have stayed down until somebody used the provider's panel. Prevention: no hang
+was seen on it.
+
+Only here, and a check guards that. At the desktop or the laptop a restart can
+throw away unsaved work, and `panic_on_oops` turns a small driver error into a
+lost session. t3os, where the idea is from, also met PCs with a broken watchdog
+that restarted in a loop.
+
+Not confirmed: what the provider's hypervisor does when the watchdog fires. QEMU
+resets the machine by default, and the test relies on that. If the VPS ever
+turns off instead, remove the two `…WatchdogSec` lines and keep the panic ones.
+Out of a restart loop: provider's console, older version in the GRUB menu.
+
 ## Access to the other hosts
 
 **2026-12-28** — The VPS key opens no account on the desktop or the laptop
