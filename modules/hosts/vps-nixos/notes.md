@@ -68,6 +68,9 @@ vps-nixos cx33` (server powered off) once it's back. Booted BIOS, disk
    scanning the QR with the phone camera lets the browser consume it, and the
    app then reports "The environment credential is invalid" (2026-11-01).
    `t3 auth session list` shows who is paired.
+   Then turn off **key expiry** for the new machine in the Tailscale admin
+   console, or it leaves the tailnet after 180 days
+   (`modules/features/tailscale/notes.md`).
 5. Give the VPS its own GitHub identity — again never your personal key:
    `ssh-keygen -t ed25519 -C wiktor@vpsNixos` on the box, then add the
    `.pub` to GitHub (`gh ssh-key add`, or a per-repo deploy key for tighter
@@ -93,6 +96,18 @@ Builds locally, copies the closure, activates remotely.
 
 Without a TTY (an agent's shell), add `-e passwordless`: `nh` otherwise tries to
 read a sudo password and fails, though sudo needs none here.
+
+## If it left the tailnet
+
+SSH is open on the tailnet only and the account has no password, so neither
+`ssh` to the public address nor the provider's login prompt helps.
+
+1. Look at the admin console first. "Expired" next to the machine: its `…` menu →
+   **Temporarily extend key** brings it back for 30 minutes. Choose **Disable key
+   expiry** in that time. Do not run `tailscale up --force-reauth` over ssh: it can
+   cut the connection it runs on.
+2. If that is not enough, boot the provider's rescue system, mount `/dev/sda3` and
+   repair it with `nixos-enter`, or install again as above.
 
 ## Testing locally
 

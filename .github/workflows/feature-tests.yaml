@@ -91,16 +91,13 @@ jobs:
       - name: Evaluate
         run: nix eval --raw '.#nixosConfigurations.${{ matrix.host }}.config.system.build.toplevel.drvPath'
       # The first start of a program on demand is only as quick as its cache.
-      # The CUDA cache is the one the nvidia feature adds on the desktop.
       - name: Programs on demand
         env:
           HOST: ${{ matrix.host }}
         run: |
           mkdir dry
           for program in $(nix eval --json .#onDemandPackages --apply "p: builtins.attrNames (p.$HOST or {})" | jq -r '.[]'); do
-            nix build --dry-run ".#onDemandPackages.$HOST.$program" \
-              --option extra-substituters https://cache.nixos-cuda.org \
-              --option extra-trusted-public-keys cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M= 2> "dry/$program"
+            nix build --dry-run ".#onDemandPackages.$HOST.$program" 2> "dry/$program"
           done
           .github/scripts/on-demand-report.sh dry | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -155,6 +152,7 @@ jobs:
       # KVM on shared runners is flaky, hence the second try. Everything that
       # was built the first time is still there.
       - name: Run
+        id: run
         env:
           CHECK: ${{ matrix.check }}
         run: |
@@ -173,11 +171,18 @@ jobs:
           if [ -e base ]; then reports+=(base); fi
           { echo "### $CHECK"; .github/scripts/host-size.sh "${reports[@]}"; } \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # Also after a failure, a timeout or a newer push: a package that did get
+      # built is not compiled again next time. GitHub gives a cancelled job five
+      # more minutes. The result itself means "passed", so it goes up only then.
       - name: Push the result and our own packages
         env:
+          JOB_STATUS: ${{ job.status }}
           CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
-        if: env.CACHIX_AUTH_TOKEN != ''
-        run: bash -euo pipefail modules/features/cachix/cache-push.sh "$(readlink result)"
+        if: always() && steps.run.outcome != 'skipped' && env.CACHIX_AUTH_TOKEN != ''
+        run: |
+          passed=()
+          if [ "$JOB_STATUS" = success ]; then passed+=("$(readlink result)"); fi
+          bash -euo pipefail modules/features/cachix/cache-push.sh "${passed[@]}"
 
   # `needs` treats a skipped job as success, so the results are read explicitly:
   # `test` may be skipped only when `plan` succeeded with nothing to run.
