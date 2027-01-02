@@ -4,6 +4,7 @@
     "@base-desktop",
     "@workstation",
     "bitwarden",
+    "charge-limit",
     "eduroam",
     "fingerprint",
     "claude-agent-acp",
