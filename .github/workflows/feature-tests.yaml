@@ -7,21 +7,24 @@ name: Feature tests
 #  - plan:     lists the checks no binary cache has a result for.
 #  - test:     runs exactly those, one runner per check.
 #  - ci-ok:    the one check branch protection on main requires.
-#  - pending, report: dispatched runs and the flake.lock update only. GitHub
-#    leaves the checks of a dispatched run out of the pull request, so these jobs
-#    put its verdict there as a commit status, and keep one issue open while the
-#    weekly update is broken.
-# Among the checks are the full systems of the three real hosts (system-<host>).
+#  - pending, report: GitHub leaves the checks of a dispatched run out of the
+#    pull request, so these jobs put its verdict there as a commit status. They
+#    also keep one issue open while main is broken, and one while the weekly
+#    flake.lock update is.
+# Among the checks are the full systems of the hosts (system-<host>). A pull
+# request builds one only when it brings new programs or versions to that host;
+# main and dispatched runs build all of them. To build them on a pull request
+# anyway: gh workflow run feature-tests.yaml --ref <branch>
 # A result is pushed to Cachix as soon as it passes, so a check that passed on
 # the pull request does not run again on main.
 
 on:
   # No paths-ignore: a required check that never starts blocks the merge forever.
   pull_request:
+  # No paths-ignore here either: agent skills are Markdown and part of a host,
+  # and the pull request may have left that host's build for main.
   push:
     branches: [main]
-    paths-ignore:
-      - '**.md'
   workflow_dispatch:
 
 # Least privilege: the token is read-only regardless of the repository's default
@@ -106,11 +109,12 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
-      checks: ${{ steps.list.outputs.checks }}
+      checks: ${{ steps.hosts.outputs.checks || steps.list.outputs.checks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # the merge commit and its parents, for `hosts` below
       - uses: ./.github/actions/setup-nix
       # --inputs-from: nix-eval-jobs from the nixpkgs in flake.lock, not from
       # whatever the global registry points at that day. Workers are capped
@@ -128,13 +132,37 @@ jobs:
             echo "### $(jq length <<<"$checks") of $(wc -l < jobs.jsonl) checks to run"
             jq -r '.[] | "- \(.)"' <<<"$checks"
           } >> "$GITHUB_STEP_SUMMARY"
+      # A pull request is checked out as its merge into the target branch, so the
+      # first parent is exactly what it is compared with. flake.lock is where
+      # most versions come from: when it changes there is nothing to work out.
+      - name: Leave host builds without new programs for main
+        id: hosts
+        if: github.event_name == 'pull_request' && contains(steps.list.outputs.checks, '"system-')
+        env:
+          CHECKS: ${{ steps.list.outputs.checks }}
+        run: |
+          if ! git diff --quiet HEAD^1 HEAD -- flake.lock; then
+            echo "flake.lock changed: every changed host is built" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          hosts=$(jq -r '[.[] | select(startswith("system-")) | "\"\(.)\""] | join(" ")' <<<"$CHECKS")
+          nix run --inputs-from . nixpkgs#nix-eval-jobs -- \
+            --flake "git+file://$PWD?shallow=1&rev=$(git rev-parse HEAD^1)#legacyPackages.x86_64-linux.ciChecks" \
+            --select "checks: builtins.intersectAttrs (builtins.listToAttrs (map (name: { inherit name; value = null; }) [ $hosts ])) checks" \
+            --workers 3 --max-memory-size 4096 > base.jsonl \
+            || echo "::warning::the target branch does not evaluate"
+          checks=$(.github/scripts/defer-hosts.sh jobs.jsonl base.jsonl <<<"$CHECKS")
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
 
   test:
     name: test (${{ matrix.check }})
     needs: plan
     if: needs.plan.outputs.checks != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Only a safety net: the limit is on the step that builds. A job over its
+    # limit counts as cancelled, a step over its limit as failed, and only a
+    # failure gets reported.
+    timeout-minutes: 140
     strategy:
       fail-fast: false
       matrix:
@@ -153,6 +181,7 @@ jobs:
       # was built the first time is still there.
       - name: Run
         id: run
+        timeout-minutes: ${{ startsWith(matrix.check, 'system-') && 120 || 60 }}
         env:
           CHECK: ${{ matrix.check }}
         run: |
@@ -207,13 +236,14 @@ jobs:
     # A cancelled run has no verdict. The head repository is compared because a
     # fork may name its branch the same.
     if: >-
-      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      !cancelled() && (github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
       (github.head_ref == 'update_flake_lock_action' &&
       github.event.pull_request.head.repo.full_name == github.repository))
     needs: ci-ok
     runs-on: ubuntu-latest
-    # One at a time, or two red runs would each open an issue.
-    concurrency: report-${{ github.head_ref || github.ref_name }}
+    # One at a time, or two red runs would each open an issue. Not on main: there
+    # only the newest commit reports, and a waiting report would be dropped.
+    concurrency: report-${{ github.event_name == 'push' && github.run_id || github.head_ref || github.ref_name }}
     permissions:
       contents: read
       actions: read # the logs of the failed jobs
@@ -250,3 +280,17 @@ jobs:
         run: |
           { echo; echo "Pull request: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pulls?q=head%3Aupdate_flake_lock_action"; } >> report.md
           .github/scripts/update-issue.sh "$RESULT" report.md
+      # Runs on main overtake each other. Only the newest commit speaks for main:
+      # a late red run must not reopen what a later merge has fixed.
+      - name: Track a broken main
+        if: github.event_name == 'push'
+        env:
+          MERGE: ${{ github.event.head_commit.message }}
+        run: |
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          if [ "$newest" != "$GITHUB_SHA" ]; then
+            echo "main has moved on to $newest, whose own run reports"
+            exit 0
+          fi
+          { echo; echo "Commit: $GITHUB_SHA (${MERGE%%$'\n'*})"; } >> report.md
+          .github/scripts/update-issue.sh "$RESULT" report.md 'main is broken: the full tests are failing' bug

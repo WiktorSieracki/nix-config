@@ -40,8 +40,78 @@ expect "red plan" fail "$(verdict $s $s failure skipped '')"
 expect "red test" fail "$(verdict $s $s $s failure '["a"]')"
 expect "cancelled test" fail "$(verdict $s $s $s cancelled '["a"]')"
 
+# Hosts left for main, against stand-ins for the store: a recipe is a file with
+# its closure, and every recipe is described in $STORE/recipes.
+store=$(mktemp -d)
+mkdir "$store/bin"
+cat >"$store/bin/nix-store" <<'EOF'
+#!/usr/bin/env bash
+case "$2" in
+  --requisites) cat "$STORE/$(basename "$3")" ;;
+  --references) shift 2; for p in "$@"; do cat "$STORE/$(basename "$p").refs"; done ;;
+esac
+EOF
+cat >"$store/bin/nix" <<'EOF'
+#!/usr/bin/env bash
+shift 2
+for p in "$@"; do jq -c --arg p "$(basename "$p")" '{derivations: {($p): .[$p]}}' "$STORE/recipes"; done
+EOF
+chmod +x "$store/bin/"*
+p() { printf "/nix/store/$(printf "$1%.0s" {1..32})-%s\n" "$2"; } # hash letter, name
+recipe() { # hash letter, name, attributes, outputs
+  jq -n --arg k "$(basename "$(p "$1" "$2.drv")")" --arg n "$2" --argjson a "$3" --argjson o "$4" \
+    '{($k): {name: $n, env: $a, outputs: $o}}'
+}
+plain='{"out":{"path":"x"}}'
+{
+  recipe b etc '{}' "$plain"
+  recipe b zed-1.0 '{"pname":"zed","version":"1.0"}' "$plain"
+  recipe b zed-1.1 '{"pname":"zed","version":"1.1"}' "$plain"
+  recipe b source '{}' '{"out":{"hash":"sha256-x"}}'
+  recipe b system-path '{}' "$plain"
+  recipe b my-script '{}' "$plain"
+} | jq -s add >"$store/recipes"
+host() { # file, path...
+  local file=$1; shift
+  printf '%s\n' "$@" >"$store/$file"
+}
+host old.drv "$(p a etc.drv)" "$(p a zed-1.0.drv)" "$(p a system-path.drv)" "$(p a builder.sh)"
+p a zed-1.0.drv >"$store/$(basename "$(p a system-path.drv)").refs"
+p b zed-1.0.drv >"$store/$(basename "$(p b system-path.drv)").refs"
+host config.drv "$(p b etc.drv)" "$(p b zed-1.0.drv)" "$(p b system-path.drv)"
+host version.drv "$(p a etc.drv)" "$(p b zed-1.1.drv)" "$(p a system-path.drv)"
+host download.drv "$(p a etc.drv)" "$(p a zed-1.0.drv)" "$(p b source.drv)" "$(p a system-path.drv)"
+new_programs() { PATH="$store/bin:$PATH" STORE="$store" bash "$dir/new-programs.sh" old.drv "$1"; }
+expect "the same host brings nothing new" "" "$(new_programs old.drv)"
+expect "a rebuilt package in the same version is not new" "" "$(new_programs config.drv)"
+expect "another version is new" "zed-1.1" "$(new_programs version.drv)"
+expect "a new download is new" "source (download)" "$(new_programs download.drv)"
+host script.drv "$(p a etc.drv)" "$(p a zed-1.0.drv)" "$(p b my-script.drv)" "$(p c system-path.drv)"
+recipe c system-path '{}' "$plain" | jq -s --slurpfile r "$store/recipes" '$r[0] + .[0]' >"$store/r" && mv "$store/r" "$store/recipes"
+{ p a zed-1.0.drv; p b my-script.drv; } >"$store/$(basename "$(p c system-path.drv)").refs"
+expect "an installed script without a version is new" "my-script (installed)" "$(new_programs script.drv)"
+if new_programs missing.drv >/dev/null 2>&1; then echo "FAIL a missing recipe must fail" >&2; exit 1; fi
+echo "ok   a missing recipe fails"
+
+jobs() { # check=drv...
+  local job; for job in "$@"; do jq -nc --arg a "${job%=*}" --arg d "${job#*=}" '{attr: $a, drvPath: $d}'; done
+}
+jobs system-a=old.drv system-b=old.drv system-d=old.drv >"$store/base"
+echo '{"attr":"system-e","error":"boom"}' >>"$store/base"
+jobs feature-x=x.drv system-a=config.drv system-b=version.drv system-c=old.drv system-d=missing.drv system-e=old.drv >"$store/head"
+defer() {
+  PATH="$store/bin:$PATH" STORE="$store" GITHUB_STEP_SUMMARY="$store/summary" \
+    bash "$dir/defer-hosts.sh" "$store/head" "$store/base" 2>/dev/null
+}
+expect "only the host without new programs is left for main" \
+  '["feature-x","system-b","system-c","system-d","system-e"]' \
+  "$(defer <<<'["feature-x","system-a","system-b","system-c","system-d","system-e"]')"
+expect "the summary names the reasons" "- **system-a**: left for main, no new programs or versions
+- **system-b**: built, new: zed-1.1" "$(grep -E 'system-[ab]' "$store/summary")"
+expect "nothing but a deferred host leaves nothing to run" '[]' "$(defer <<<'["system-a"]')"
+
 dry=$(mktemp -d)
-trap 'rm -rf "$dry"' EXIT
+trap 'rm -rf "$dry" "$store"' EXIT
 hash=$(printf 'a%.0s' {1..32})
 cat >"$dry/lmms" <<EOF
 this derivation will be built:
@@ -119,6 +189,8 @@ expect "a failed VM test shows its assertion" "AssertionError: t3code is 637 MB"
 expect "a failed build names the package that broke, not what needed it" "Cannot build affine-0.26.7" \
   "$(job_error "affine> Compiling error: x" "error: Cannot build '/nix/store/$hash-affine-0.26.7.drv'." \
     "error: Cannot build '/nix/store/$hash-system-path.drv'.")"
+expect "a build over the time limit says so" "The action 'Run' has timed out after 120 minutes." \
+  "$(job_error "error: some noise" "##[error]The action 'Run' has timed out after 120 minutes.")"
 expect "a killed job says so" "no error message in the log" "$(job_error "building 'x'")"
 
 # shellcheck disable=SC2016 # Markdown backticks
@@ -139,7 +211,7 @@ cat >"$dry/bin/gh" <<'EOF'
 set -euo pipefail
 case "$1 $2" in
   "api repos/o/r/issues"*) if [ -e "$ISSUE" ]; then echo 7; fi ;;
-  "issue create") echo create >>"$CALLS"; touch "$ISSUE" ;;
+  "issue create") printf '%s\n' "$@" >"$ISSUE.args"; echo create >>"$CALLS"; touch "$ISSUE" ;;
   "issue comment") echo "comment $3" >>"$CALLS" ;;
   "issue close") echo "close $3" >>"$CALLS"; rm "$ISSUE" ;;
 esac
@@ -147,7 +219,7 @@ EOF
 track() {
   : >"$dry/calls"
   PATH="$dry/bin:$PATH" ISSUE="$dry/issue" CALLS="$dry/calls" GITHUB_REPOSITORY=o/r \
-    bash "$dir/update-issue.sh" "$1" "$dry/new" >/dev/null
+    bash "$dir/update-issue.sh" "$1" "$dry/new" "${@:2}" >/dev/null
   paste -sd ' ' "$dry/calls"
 }
 expect "a green update with no issue does nothing" "" "$(track success)"
@@ -155,3 +227,7 @@ expect "the first failure opens an issue" create "$(track failure)"
 expect "the second failure updates it" "comment 7" "$(track failure)"
 expect "a green update closes it" "close 7" "$(track success)"
 expect "a failure after that opens a new one" create "$(track failure)"
+expect "it has its labels" "--label=bug --label=dependencies" "$(grep label "$dry/issue.args" | paste -sd ' ')"
+rm "$dry/issue"
+expect "a broken main opens an issue of its own" create "$(track failure 'main is broken' bug)"
+expect "with its own title and label" "main is broken --label=bug" "$(grep -E 'label|broken' "$dry/issue.args" | paste -sd ' ')"
