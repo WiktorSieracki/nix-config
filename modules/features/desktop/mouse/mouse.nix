@@ -3,20 +3,107 @@
   #
   # The G502's spare buttons are remapped (in onboard memory, via libratbag)
   # to unused function keys, which niri then binds to PipeWire mute scripts:
-  #   thumb-back button (index 3) -> F13 -> mic-mute-toggle  (mute)
-  #   profile button   (index 8) -> F14 -> deafen-toggle     (deafen)
+  #   thumb-back button (index 3) -> F13 -> mic-mute-toggle  (mute, Discord only)
+  #   profile button   (index 8) -> F14 -> deafen-toggle     (deafen, Discord only)
   # Cursor speed lives in niri.nix (input.mouse.accel-speed).
   flake.modules.nixos.mouse = {pkgs, ...}: let
+    # What the mute button and the guard share. The file says what the user wants;
+    # no file means live.
+    discordMic = ''
+      wanted_file="''${XDG_STATE_HOME:-$HOME/.local/state}/discord-mic/muted"
+      wanted() { if [ -e "$wanted_file" ]; then echo true; else echo false; fi; }
+
+      # pw-dump on stdin -> "<node id> <is it muted>" per microphone stream of
+      # Discord. "discord_capture" is the sound of a screen it shares.
+      discord_mics() {
+        jq --unbuffered -r '
+          .[]
+          | select(.type == "PipeWire:Interface:Node")
+          | (.info.props // {}) as $p
+          | select($p["media.class"] == "Stream/Input/Audio")
+          | select($p["application.name"] != "discord_capture")
+          | select(
+              [$p["application.name"], $p["node.name"], $p["application.process.binary"]]
+              | any(. // "" | ascii_downcase | contains("discord"))
+            )
+          | "\(.id) \(.info.params.Props[0].mute)"'
+      }
+
+      # Mute or unmute what differs from the wanted state. A stream that is gone
+      # by now is no error.
+      enforce() {
+        local id muted want
+        while read -r id muted; do
+          want=$(wanted)
+          [ "$muted" = "$want" ] && continue
+          if [ "$want" = true ]; then want=1; else want=0; fi
+          wpctl set-mute "$id" "$want" || true
+        done
+      }
+    '';
+
+    # "Mute" = mute only what Discord records, so the voice assistant and other
+    # apps still hear the user.
     micMute = pkgs.writeShellApplication {
       name = "mic-mute-toggle";
-      runtimeInputs = [pkgs.wireplumber pkgs.libnotify pkgs.gnugrep];
+      runtimeInputs = [pkgs.wireplumber pkgs.pipewire pkgs.libnotify pkgs.gnugrep pkgs.jq pkgs.coreutils];
       text = ''
-        wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
-        if wpctl get-volume @DEFAULT_AUDIO_SOURCE@ | grep -q MUTED; then
-          notify-send -t 1200 -h string:x-canonical-private-synchronous:micmute "🎙️ Mic muted"
+        ${discordMic}
+        notify() {
+          # NOTIFY_SEND: overridden by the feature test
+          "''${NOTIFY_SEND:-notify-send}" -t 2000 -h string:x-canonical-private-synchronous:micmute "$1"
+        }
+
+        if [ "$(wanted)" = true ]; then
+          rm "$wanted_file"
         else
-          notify-send -t 1200 -h string:x-canonical-private-synchronous:micmute "🎙️ Mic live"
+          mkdir -p "$(dirname "$wanted_file")"
+          touch "$wanted_file"
         fi
+        want=$(wanted)
+
+        # Say what PipeWire reports afterwards, not what was asked of it.
+        for _ in 1 2 3 4 5; do
+          if ! mics=$(pw-dump | discord_mics); then
+            notify "⚠️ PipeWire does not answer: unknown whether Discord can hear you"
+            exit 1
+          fi
+          differ=$(grep -v " $want\$" <<<"$mics" | grep . || true)
+          [ -n "$differ" ] || break
+          enforce <<<"$differ"
+          sleep 0.05
+        done
+
+        if [ "$want" = true ]; then
+          if [ -n "$differ" ]; then
+            notify "⚠️ Muting failed: Discord can still hear you"
+            exit 1
+          elif [ -n "$mics" ]; then
+            notify "🔇 Discord can't hear you"
+          else
+            notify "🔇 Not in a call. Discord won't hear you in the next one"
+          fi
+        elif [ -n "$differ" ]; then
+          notify "⚠️ Unmuting failed: Discord still can't hear you"
+          exit 1
+        elif wpctl get-volume @DEFAULT_AUDIO_SOURCE@ | grep -q MUTED; then
+          notify "⚠️ Discord is unmuted, but the microphone itself is muted"
+        elif [ -n "$mics" ]; then
+          notify "🎙️ Discord can hear you"
+        else
+          notify "🎙️ Not in a call. Discord will hear you in the next one"
+        fi
+      '';
+    };
+
+    # Discord records through a new stream after every change of channel. This
+    # keeps each of them as the button left it.
+    discordMicGuard = pkgs.writeShellApplication {
+      name = "discord-mic-guard";
+      runtimeInputs = [pkgs.wireplumber pkgs.pipewire pkgs.jq];
+      text = ''
+        ${discordMic}
+        pw-dump --monitor | discord_mics | enforce
       '';
     };
 
@@ -156,6 +243,20 @@
       SUBSYSTEM=="hidraw", KERNELS=="${hidId}.*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="g502-apply-buttons.service"
     '';
 
+    # Lives and restarts with PipeWire, like WirePlumber does.
+    systemd.user.services.discord-mic-guard = {
+      description = "Keep Discord's microphone as the mute button left it";
+      wantedBy = ["pipewire.service"];
+      bindsTo = ["pipewire.service"];
+      after = ["pipewire.service"];
+      startLimitIntervalSec = 0;
+      serviceConfig = {
+        ExecStart = "${discordMicGuard}/bin/discord-mic-guard";
+        Restart = "always";
+        RestartSec = 1;
+      };
+    };
+
     systemd.services.g502-apply-buttons = {
       description = "Apply G502 onboard button remap (mute/deafen keys)";
       # Active for as long as the mouse is plugged in: a `switch` that changes
@@ -188,7 +289,10 @@
     requires = [];
     kind = "service";
     runtimeUntestable = true;
-    provides.systemBins = ["mic-mute-toggle" "deafen-toggle" "g502-apply-buttons"];
+    provides = {
+      systemBins = ["mic-mute-toggle" "deafen-toggle" "g502-apply-buttons"];
+      userUnits = ["discord-mic-guard.service"];
+    };
   };
 
   flake.featureTests.mouse = {
@@ -207,9 +311,29 @@
         environment.etc."g502-info".source = ./g502-info.txt;
         environment.systemPackages = [
           fakeRatbagctl
+          pkgs.pulseaudio # parec
+          (pkgs.writeShellScriptBin "fake-notify-send" ''echo "''${!#}" > /tmp/notification'')
           (pkgs.writeShellScriptBin "fake-g502" "exec ${pkgs.python3}/bin/python3 ${./fake-g502.py}")
         ];
         boot.kernelModules = ["uhid"];
+        # Sound for the mute button, with a microphone that only hears silence.
+        services.pipewire = {
+          enable = true;
+          pulse.enable = true;
+          extraConfig.pipewire."50-test-mic"."context.objects" = [
+            {
+              factory = "adapter";
+              args = {
+                "factory.name" = "support.null-audio-sink";
+                "node.name" = "test-mic";
+                "media.class" = "Audio/Source/Virtual";
+                "audio.position" = "MONO";
+              };
+            }
+          ];
+        };
+        # The socket would start it too, but only once something connects.
+        systemd.user.services.pipewire.wantedBy = ["default.target"];
         # The mouse the unit sees always differs from what we want, so every run
         # of the unit leaves its writes in /tmp/ratbag.log.
         systemd.services.g502-apply-buttons.environment = {
@@ -221,6 +345,9 @@
       })
     ];
     testScript = ''
+      import json
+      import shlex
+      import time
       from datetime import timedelta
 
       # ratbagd is dbus-activated and has no physical device to bind to here, so
@@ -320,6 +447,102 @@
       machine.succeed("/run/current-system/specialisation/changed/bin/switch-to-configuration test")
       expect_applied("switch")
       unplug()
+
+      # ── the mute button: Discord's microphone only ──
+      def tester(command):
+          env = "XDG_RUNTIME_DIR=/run/user/$(id -u) NOTIFY_SEND=fake-notify-send"
+          return machine.succeed("su - tester -c " + shlex.quote(f"export {env}; {command}"))
+
+      def record(unit, app, binary):
+          """Record the way Discord does: through the PulseAudio protocol."""
+          tester(
+              f"systemd-run --user --collect --unit={unit} parec --client-name={shlex.quote(app)}"
+              f" --property=application.process.binary={binary} /dev/null"
+          )
+
+      def join_call():
+          record("call", "WEBRTC VoiceEngine", ".Discord-wrapped")
+
+      def leave_call():
+          tester("systemctl --user stop call")
+          expect_mutes({"WEBRTC VoiceEngine": None})
+
+      def mutes():
+          """Every source and recording stream by name: is it muted?"""
+          found = {}
+          for node in json.loads(tester("pw-dump")):
+              info = node.get("info") or {}
+              props = info.get("props") or {}
+              if props.get("media.class") in ["Stream/Input/Audio", "Audio/Source/Virtual"]:
+                  name = props.get("application.name") or props["node.name"]
+                  found[name] = info["params"]["Props"][0]["mute"]
+          return found
+
+      def expect_mutes(expected):
+          for _ in range(20):
+              now = mutes()
+              if all(now.get(name) == muted for name, muted in expected.items()):
+                  break
+              time.sleep(0.5)
+          else:
+              raise Exception(f"expected {expected}, got {now}")
+          # ...and it has to stay so: WirePlumber restores the last mute of a
+          # stream by itself, maybe after the guard has looked.
+          time.sleep(2)
+          now = mutes()
+          assert all(now.get(name) == muted for name, muted in expected.items()), f"expected {expected}, later {now}"
+
+      def press(notification):
+          tester("mic-mute-toggle")
+          shown = machine.succeed("cat /tmp/notification; rm /tmp/notification").strip()
+          assert notification in shown, f"expected '{notification}', got '{shown}'"
+
+      HEARS = "Discord can hear you"
+      DEAF = "Discord can't hear you"
+      others = {"test-mic": False, "assistant": False, "discord_capture": False}
+
+      tester("systemctl --user start pipewire-pulse.socket wireplumber.service")
+      record("assistant", "assistant", "python3")
+      # Discord's second recording stream: the sound of a shared screen.
+      record("share", "discord_capture", ".Discord-wrapped")
+      join_call()
+      expect_mutes(others | {"WEBRTC VoiceEngine": False})
+
+      press(DEAF)
+      expect_mutes(others | {"WEBRTC VoiceEngine": True})
+
+      # A new channel is a new stream.
+      leave_call()
+      join_call()
+      expect_mutes(others | {"WEBRTC VoiceEngine": True})
+
+      press(HEARS)
+      expect_mutes(others | {"WEBRTC VoiceEngine": False})
+
+      # Pressed outside a call it counts for the next one. WirePlumber remembers
+      # the opposite from the last call, so only the guard can get this right.
+      leave_call()
+      press("Discord won't hear you")
+      join_call()
+      expect_mutes(others | {"WEBRTC VoiceEngine": True})
+      leave_call()
+      press("Discord will hear you")
+      join_call()
+      expect_mutes(others | {"WEBRTC VoiceEngine": False})
+
+      # The guard comes back with PipeWire.
+      press(DEAF)
+      tester("systemctl --user stop call assistant share")
+      tester("systemctl --user restart pipewire.service")
+      machine.wait_for_unit("discord-mic-guard.service", "tester")
+      tester("systemctl --user start wireplumber.service")
+      join_call()
+      expect_mutes({"test-mic": False, "WEBRTC VoiceEngine": True})
+
+      # Unmuted in Discord is not heard while the microphone itself is muted.
+      tester("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1")
+      press("the microphone itself is muted")
+      tester("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0")
     '';
   };
 }
