@@ -117,6 +117,10 @@ class Service:
                 if not typed:  # That is there since Enter.
                     self.tell(entry=self.history.add("you", text))
                 self.answering = None
+            case c.Remark(text):
+                self.tell(entry=self.history.add("you", text))
+                self.answering = None
+                self.spawn(self.session.remark(text))
             case c.Interrupt():
                 self.spawn(self.session.interrupt())
             case c.Answer(key, allowed):

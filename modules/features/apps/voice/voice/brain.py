@@ -6,6 +6,7 @@ import contextlib
 import itertools
 import logging
 import shutil
+import uuid
 from pathlib import Path
 
 from claude_agent_sdk import (
@@ -15,13 +16,14 @@ from claude_agent_sdk import (
     HookMatcher,
     ResultMessage,
     SystemMessage,
+    UserMessage,
     create_sdk_mcp_server,
     tool,
 )
 from claude_agent_sdk.types import StreamEvent
 
 from . import draw, screen, windows
-from .conversation import CONFIRM_SECONDS, Ask, Failed, Sentence, TurnDone
+from .conversation import CONFIRM_SECONDS, CUT_IN, Ask, Failed, Sentence, TurnDone
 from .gate import Verdict, decide, describe
 from .text import Paragraphs, Sentences
 
@@ -29,6 +31,8 @@ log = logging.getLogger("voice")
 
 # Comes before what was typed.
 TYPED = "[Typed]"
+# Comes before what was said while Claude worked.
+MEANWHILE = "[While you were working, I said:]"
 
 INSTRUCTIONS = """
 # This is a spoken conversation
@@ -44,6 +48,11 @@ see no screen, so everything they need has to be in your words.
 - The user may cut in while you talk. Their message then starts with a line in
   square brackets naming the sentence you were at; they heard nothing after it.
   Go straight to what they say now.
+- The user may also speak while you work. Such a message starts with [While you were
+  working, I said:]. Go on from where you are and take it into account; do not start
+  again and do not repeat what is done. Give one answer for everything. When it has
+  nothing to do with the work or the user, it was somebody else in the room: leave it
+  out without a word.
 - A message that starts with [Typed] was typed, because the user cannot talk or
   listen now. They read your answer in a small panel and nothing is read aloud. Keep
   it as short, but write numbers, file paths and links the normal way, still without
@@ -213,6 +222,12 @@ class Session:
         # Questions are numbered: whatever belongs to one up to `dropped` was
         # stopped, and neither says nor does anything any more.
         self.sent = self.running = self.dropped = 0
+        # Remarks: those for a turn that has not begun, those Claude Code has and
+        # Claude has not read, by id, and those that a cut-in took back.
+        self.early: list[str] = []
+        self.unread: dict[str, str] = {}
+        self.taken_back: list[str] = []
+        self.busy = False
         options.hooks = {
             # The timeout covers the sentence before the question, the question
             # and the time to answer.
@@ -461,6 +476,7 @@ class Session:
                 if self.dropped < self.sent or not self.sent:
                     self.emit(Failed(TROUBLE))
                 self.dropped = self.sent
+                self.early, self.unread, self.busy = [], {}, False
                 self.inbox = asyncio.Queue()
                 self.waiting.clear()
             self.client = None
@@ -469,6 +485,9 @@ class Session:
 
     def send(self, text: str, typed: bool = False):
         self.sent += 1
+        if self.taken_back and text.startswith(CUT_IN):
+            text = "\n".join([MEANWHILE, *self.taken_back, text])
+        self.taken_back = []
         self.inbox.put_nowait((self.sent, text, typed))
         self.waiting.set()
 
@@ -480,10 +499,41 @@ class Session:
         if not self.muted:
             self.emit(event)
 
+    async def remark(self, text: str):
+        """Into the turn that runs. Claude reads it once the tool it is using is done."""
+        if self.busy and self.running == self.sent:
+            await self.put(text)
+        else:
+            self.early.append(text)
+
+    async def put(self, text: str):
+        key = str(uuid.uuid4())
+        self.unread[key] = text
+        content = {"role": "user", "content": f"{MEANWHILE}\n{text}"}
+
+        async def message():
+            yield {"type": "user", "message": content, "parent_tool_use_id": None, "uuid": key}
+
+        # When the session breaks, run() says so.
+        with contextlib.suppress(Exception):
+            await self.client.query(message())
+
     async def turn(self, text: str, typed: bool):
-        sentences, failed = Paragraphs() if typed else Sentences(), None
         # In front, so that a typed "/clear" is no command of Claude Code either.
         await self.client.query(f"{TYPED}\n{text}" if typed else text)
+        early, self.early, self.busy = self.early, [], True
+        for remark in early:
+            await self.put(remark)
+        failed = await self.response(typed)
+        # What came too late for this response gets one of its own, at once.
+        while self.unread:
+            failed = await self.response(typed)
+        self.busy = False
+        self.say(Failed(failed) if failed else TurnDone())
+
+    async def response(self, typed: bool) -> str | None:
+        """Passes one response on. Returns what went wrong."""
+        sentences, failed = Paragraphs() if typed else Sentences(), None
         async for message in self.client.receive_response():
             match message:
                 case StreamEvent(parent_tool_use_id=None, event={"type": "content_block_delta", "delta": {"text": part}}):
@@ -492,6 +542,8 @@ class Session:
                     self.say_all(sentences.flush())
                 case AssistantMessage(error=str(error)):
                     failed = ERRORS.get(error, TROUBLE)
+                case UserMessage(uuid=str(key)):
+                    self.unread.pop(key, None)
                 case SystemMessage(subtype="api_retry", data=data) if data.get("attempt", 0) >= RETRIES:
                     self.say(Failed(NO_CONNECTION))
                     await self.interrupt()
@@ -503,7 +555,7 @@ class Session:
                     self.remember(message.session_id)
                     if message.is_error and not failed:
                         failed = TROUBLE
-        self.say(Failed(failed) if failed else TurnDone())
+        return failed
 
     def say_all(self, sentences: list[str]):
         for sentence in sentences:
@@ -563,9 +615,17 @@ class Session:
     async def interrupt(self):
         """Stop the running turn; what it still says goes nowhere."""
         self.dropped = self.sent
+        self.taken_back = [*self.early, *self.unread.values()]
+        queued = bool(self.unread)
+        self.early, self.unread = [], {}
         if self.client:
             with contextlib.suppress(Exception):
-                await self.client.interrupt()
+                if queued:
+                    # Otherwise Claude Code goes on working, with the remark. The
+                    # library's interrupt() cannot say that.
+                    await self.client._query._send_control_request({"subtype": "interrupt", "cancel_queued": True})
+                else:
+                    await self.client.interrupt()
 
     async def close(self):
         self.dropped = self.sent
@@ -598,6 +658,8 @@ def options(home: Path, model: str, resume: str | None = None, asks: bool = Fals
         setting_sources=["project"] if brain.is_dir() else [],
         permission_mode="default" if asks else "bypassPermissions",
         include_partial_messages=True,
+        # Tells when Claude reads a remark.
+        extra_args={"replay-user-messages": None},
         # A picture in one message is larger than the default of 1 MiB, and going
         # over it ends the session.
         max_buffer_size=32 * 1024 * 1024,

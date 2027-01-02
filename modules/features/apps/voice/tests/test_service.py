@@ -83,6 +83,9 @@ class FakeSession:
         self.typed = typed
         self.inbox.put_nowait(text)
 
+    async def remark(self, text):
+        self.remarks = [*getattr(self, "remarks", []), text]
+
     async def interrupt(self):
         self.stopped = True
 
@@ -273,6 +276,18 @@ class Whole(unittest.IsolatedAsyncioTestCase):
         (self.tmp / "h").write_text("{")
         with self.assertLogs("voice", "WARNING"):
             self.assertEqual(History(self.tmp / "h", "boot").entries, [])
+
+    async def test_a_remark_while_it_works(self):
+        await self.hear("Hej Claude, dopisz mleko")
+        await asyncio.sleep(0.9)
+        session = self.sessions[0]
+        await self.hear("Mhm.")
+        await self.hear("i jeszcze masło")
+        await asyncio.sleep(0.9)
+        session.emit(Sentence("Dopisałem."))
+        self.assertEqual(session.remarks, ["i jeszcze masło"])
+        self.assertFalse(session.stopped)
+        self.assertEqual([e["text"] for e in self.s.history.entries], ["dopisz mleko", "i jeszcze masło", "Dopisałem."])
 
     async def test_goodbye_while_it_talks(self):
         await self.hear("Hej Claude, opowiedz bajkę")

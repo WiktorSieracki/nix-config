@@ -21,6 +21,9 @@ TYPED_CONFIRM_SECONDS = 120
 # Added to the pause that ends a piece of speech (ears.PAUSE_SECONDS), this
 # gives the 1.2 s of silence that end a question.
 QUESTION_SECONDS = 0.8
+# How long an answer is held back because the user seems to be speaking. Most
+# remarks are shorter, and a noise without an end must not silence it for good.
+HOLD_SECONDS = 10
 # How often a long wait gets a sound, so silence never means "it broke".
 STILL_SECONDS = 8
 
@@ -130,6 +133,13 @@ class Send:
 
 
 @dataclass(frozen=True)
+class Remark:
+    """Said while Claude works: it goes into the work and stops nothing."""
+
+    text: str
+
+
+@dataclass(frozen=True)
 class Write:
     """Instead of saying it."""
 
@@ -178,6 +188,22 @@ class Close:
     pass
 
 
+def _only_the_order(text: str) -> bool:
+    """ "Kup mleko i chleb. To wszystko." ends the order, not the talk."""
+    return not re.search(r"dzi[ęe]?k|koniec", text.lower())
+
+
+def _nod(text: str) -> bool:
+    """Nothing but nods and hums, or nothing at all."""
+    return all(word in NODS or HUM.fullmatch(word) for word in re.findall(r"\w+", text.lower()))
+
+
+def _means_something(text: str) -> bool:
+    """Is it worth telling Claude, who is working? A noise comes out as a hum or one word."""
+    words = re.findall(r"\w+", text.lower())
+    return len(words) > 1 and any(len(word) > 2 and not _nod(word) for word in words)
+
+
 TIMERS = ("idle", "question", "confirm", "still", "cut")
 
 
@@ -206,6 +232,9 @@ class Conversation:
     rest: State = State.LISTENING
     # The user said the wake phrase meanwhile and waits for a sound.
     called: bool = False
+    # While Claude works: somebody began to speak, and it was with the name.
+    hearing: bool = False
+    named: bool = False
     # The user said goodbye. It counts once nothing else follows, and after the
     # answer that is on its way.
     bye: bool = False
@@ -262,7 +291,7 @@ class Conversation:
                 self.turn_done = True
                 self._queue(Sentence(text))
         if self.pending and self.turn_done and not (
-            self.talking or self.asked or self.held or self.queue or self.question
+            self.talking or self.asked or self.held or self.queue or self.question or self.hearing
         ):
             self._send_pending()
         return self.out
@@ -346,6 +375,9 @@ class Conversation:
                 self._start("idle", SPEECH_SECONDS + IDLE_SECONDS)
         elif self.state is State.CONFIRMING:
             self._start("confirm", SPEECH_SECONDS + CONFIRM_SECONDS)
+        elif self.state is State.THINKING:
+            self.hearing = True
+            self._start("question", HOLD_SECONDS)
         elif self.talking and not self.asked and not self.echoes and not self.leaving:
             self._start("cut", CUT_SECONDS)
 
@@ -366,17 +398,16 @@ class Conversation:
             if speech.overlap and self._echo(speech.text):
                 return self._question("")
             self._question(heard.rest if heard.kind is Kind.WAKE else speech.text)
-        elif heard.kind is Kind.CLOSE or (heard.kind is Kind.GOODBYE and self.asked):
-            self._leave()
         elif heard.kind is Kind.STOP:
             self._stop()
+        elif self.state is State.THINKING and not (heard.kind is Kind.GOODBYE and speech.overlap):
+            self._remark(heard, speech)
+        elif heard.kind is Kind.CLOSE or (heard.kind is Kind.GOODBYE and self.asked):
+            self._leave()
         elif self.state is State.CONFIRMING:
             self._confirm(heard.kind, speech)
-        elif not self.asked and (self.state is State.SPEAKING or speech.overlap):
+        elif not self.asked:
             self._cut_in(heard.rest if heard.kind is Kind.WAKE else speech.text, heard.kind)
-        elif heard.kind is Kind.GOODBYE:
-            # Thanks for an order, perhaps: what it is doing gets done.
-            self.bye = True
 
     def _echo(self, text: str, shortest: int = 1) -> bool:
         """Claude's own last words, from a speaker or a loud headset."""
@@ -390,8 +421,7 @@ class Conversation:
     def _cut_in(self, text: str, kind: Kind):
         """The user spoke while Claude was talking: do they want the word?"""
         self._cancel("cut")
-        words = re.findall(r"\w+", text.lower())
-        nod = kind is Kind.YES or all(word in NODS or HUM.fullmatch(word) for word in words)
+        nod = kind is Kind.YES or _nod(text)
         # A word or two from the sentence may well be the user's.
         if kind is not Kind.WAKE and (nod or self._echo(text, shortest=3)):
             return self._go_on()
@@ -405,6 +435,46 @@ class Conversation:
         self._question(text)
         self.cut = heard
 
+    def _remark(self, heard, speech: Speech):
+        """A piece of something said while Claude works. The work goes on."""
+        self.hearing = False
+        kind, text = heard.kind, speech.text.strip()
+        if kind is Kind.WAKE:
+            self.named, text = True, heard.rest
+            kind = parse(text).kind
+        if kind is Kind.STOP:
+            return self._stop()
+        if kind is Kind.CLOSE and not (self.question and _only_the_order(text)):
+            return self._leave()
+        if kind is Kind.GOODBYE:
+            # Thanks for an order, perhaps: what it is doing gets done.
+            self.bye = not self.question
+        elif kind is not Kind.CLOSE and not (speech.overlap and self._echo(text, shortest=3)):
+            # A hum may belong to a remark, but does not begin one.
+            if self.question or not _nod(text):
+                self.question.append(text)
+        if self.question:
+            self._start("question", QUESTION_SECONDS)
+        else:
+            self._cancel("question")
+            self.named = False
+            self._next()
+
+    def _remarked(self):
+        """The silence after a remark, or after something that was none."""
+        text, sure = " ".join(self.question), self.named
+        self.question = []
+        self.hearing = self.named = False
+        if text and (sure or _means_something(text)):
+            self.bye = False
+            self.out.append(Play("thinking"))
+            if self.turn_done or self.silent:
+                # Too late for this answer, or it would be answered in writing.
+                self.pending.append((text, False))
+            else:
+                self.out.append(Remark(text))
+        self._next()
+
     def _go_on(self):
         """It was nothing: say the silenced sentence again."""
         if self.held:
@@ -416,8 +486,7 @@ class Conversation:
         """A piece of a question; the silence after it decides whether more comes."""
         kind = parse(text).kind
         if kind is Kind.CLOSE:
-            # "Kup mleko i chleb. To wszystko." ends the order, not the talk.
-            if not self.question or re.search(r"dzi[ęe]?k|koniec", text.lower()):
+            if not (self.question and _only_the_order(text)):
                 return self._leave()
             text = ""
         elif kind is Kind.GOODBYE:
@@ -460,6 +529,8 @@ class Conversation:
             self._think()
         elif name == "question" and self.state is State.LISTENING and self.bye:
             self._leave()
+        elif name == "question" and self.state is State.THINKING:
+            self._remarked()
         elif name == "idle" and self.state is State.LISTENING:
             self._close()
         elif name == "confirm" and self.state is State.CONFIRMING:
@@ -473,7 +544,8 @@ class Conversation:
             self.out.append(Hush())
             self._start("cut", SPEECH_SECONDS)
         elif name == "still" and self.state is State.THINKING and not self.silent:
-            self.out.append(Play("thinking"))
+            if not self.hearing and not self.question:
+                self.out.append(Play("thinking"))
             self._think()
 
     # --- talking
@@ -485,6 +557,9 @@ class Conversation:
     def _next(self):
         """Say what is next, unless something is being said or asked."""
         if self.talking or self.asked or self.held:
+            return
+        if self.state is State.THINKING and not self.silent and (self.hearing or self.question):
+            # Not over the user's remark.
             return
         if self.queue:
             item = self.queue.popleft()
@@ -549,6 +624,7 @@ class Conversation:
         if self.bye:
             return self._leave()
         self._cancel("still")
+        self.hearing = self.named = False
         self.state = State.LISTENING
         if sound:
             self.out.append(Play("listening"))
@@ -565,7 +641,7 @@ class Conversation:
         waiting += [item for item in self.queue if isinstance(item, Ask)]
         self.out += [Answer(ask.id, False) for ask in waiting]
         self.asked = self.held = None
-        self.silent = self.called = self.bye = self.leaving = False
+        self.silent = self.called = self.bye = self.leaving = self.hearing = self.named = False
         self.cut = ""
         self.queue.clear()
         self.question = []
@@ -575,7 +651,7 @@ class Conversation:
 
     def _stop(self):
         self._drop()
-        self._cancel("confirm", "cut")
+        self._cancel("confirm", "cut", "question")
         if not self.turn_done:
             self.out.append(Interrupt())
         self.turn_done = True
