@@ -2,7 +2,7 @@ import unittest
 
 from voice.conversation import (
     BYE, Answer, Ask, Close, Conversation, Failed, Hush, Interrupt, Off, On, Open,
-    Play, Say, Send, Sentence, Speech, SpeechStarted, Spoken, StartTimer, State,
+    Play, Remark, Say, Send, Sentence, Speech, SpeechStarted, Spoken, StartTimer, State,
     Timeout, TurnDone, CancelTimer, Write, Written,
 )  # fmt: skip
 
@@ -204,9 +204,78 @@ class Talk(unittest.TestCase):
         self.assertEqual(self.do(Spoken()), [Play("off")])
         self.state(State.WAITING)
 
-    def test_other_speech_is_ignored_while_it_thinks(self):
+    # a remark while it works
+
+    def test_a_remark_reaches_the_work_and_stops_nothing(self):
+        self.ask_question("dopisz mleko")
+        self.assertEqual(self.do(SpeechStarted(), Speech("I jeszcze masło,")), [])
+        self.assertIn(StartTimer("question", 0.8), self.c.handle(Speech("ale bez soli.")))
+        self.assertEqual(self.do(Timeout("question")), [Play("thinking"), Remark("I jeszcze masło, ale bez soli.")])
+        self.state(State.THINKING)
+        self.assertEqual(self.do(Speech("A chleb razowy."), Timeout("question"))[-1], Remark("A chleb razowy."))
+        self.assertEqual(self.do(Sentence("Dopisałem."), TurnDone()), [Say("Dopisałem.")])
+        self.assertEqual(self.do(Spoken()), [Play("listening")])
+
+    def test_noise_does_nothing_while_it_works(self):
+        for text in ("", "Mhm.", "Uh-huh.", "Tak, tak.", "Yeah.", "No dobra.", "Oh.", "Ja.", "Mm, ja.", "Ага.", "Kot."):
+            with self.subTest(text):
+                self.c = Conversation()
+                self.ask_question()
+                self.assertEqual(self.do(SpeechStarted(), Speech(text), Timeout("question")), [])
+                self.state(State.THINKING)
+                self.assertEqual(self.do(Sentence("Piąta.")), [Say("Piąta.")])
+
+    def test_one_word_counts_with_the_name(self):
         self.ask_question()
-        self.assertEqual(self.do(Speech("coś tam")), [])
+        self.assertEqual(self.do(Speech("Hej Claude, taniej."), Timeout("question")), [Play("thinking"), Remark("taniej.")])
+
+    def test_it_does_not_talk_over_a_remark(self):
+        self.ask_question()
+        self.assertEqual(self.do(SpeechStarted(), Sentence("Sprawdzam."), Timeout("still")), [])
+        self.assertEqual(self.do(Speech("tylko do stu złotych")), [])
+        self.assertEqual(self.do(Timeout("question")), [Play("thinking"), Remark("tylko do stu złotych"), Say("Sprawdzam.")])
+        # A cough holds it up for as long as it lasts, a noise without an end not for good.
+        for end in (Speech(""), Timeout("question")):
+            self.c = Conversation()
+            self.ask_question()
+            self.assertIn(StartTimer("question", 10), self.c.handle(SpeechStarted()))
+            self.assertEqual(self.do(Sentence("Sprawdzam.")), [])
+            self.assertEqual(self.do(end), [Say("Sprawdzam.")])
+
+    def test_a_remark_that_comes_too_late_is_the_next_question(self):
+        self.ask_question()
+        self.assertEqual(self.do(SpeechStarted(), Sentence("Piąta."), TurnDone(), Speech("a w Tokio?")), [])
+        self.assertEqual(self.do(Timeout("question")), [Play("thinking"), Say("Piąta.")])
+        self.assertEqual(self.do(Spoken()), [Send("a w Tokio?")])
+        # Nor does silence wait for it when there is nothing to say.
+        self.assertEqual(self.do(SpeechStarted(), TurnDone()), [])
+        self.assertEqual(self.do(Speech("")), [Play("listening")])
+
+    def test_stop_and_goodbye_after_a_remark(self):
+        self.ask_question()
+        self.do(Speech("tylko do stu złotych"))
+        self.assertEqual(self.do(Speech("Stop.")), [Interrupt(), Play("listening")])
+        self.assertEqual(self.do(Timeout("question")), [])
+        for stop in ("Hej Claude, stop.", "stop"):
+            self.ask_question()
+            self.do(Speech("tylko do stu złotych"), Timeout("question"))
+            self.assertEqual(self.do(Speech(stop)), [Interrupt(), Play("listening")])
+        # "That is all" and thanks after a remark belong to it.
+        self.ask_question()
+        self.assertEqual(self.do(Speech("dopisz też masło"), Speech("To wszystko."), Timeout("question"))[-1], Remark("dopisz też masło"))
+        self.assertEqual(self.do(Speech("i razowy chleb"), Speech("Dzięki, Claude."), Timeout("question"))[-1], Remark("i razowy chleb"))
+        self.do(TurnDone())
+        self.state(State.LISTENING)
+        # A remark after the goodbye takes the goodbye back.
+        self.ask_question()
+        self.do(Speech("Dzięki, Claude."), Speech("i razowy chleb"), Timeout("question"), TurnDone())
+        self.state(State.LISTENING)
+
+    def test_a_remark_to_something_typed_waits_and_is_answered_aloud(self):
+        self.do(Speech("Hej Claude"), Written("a"))
+        self.assertEqual(self.do(Speech("a co jutro?"), Timeout("question")), [Play("thinking")])
+        self.assertEqual(self.do(Sentence("b"), TurnDone()), [Write("b"), Send("a co jutro?")])
+        self.assertEqual(self.do(Sentence("Nic.")), [Say("Nic.")])
 
     # cutting in
 
@@ -242,10 +311,12 @@ class Talk(unittest.TestCase):
 
     def test_cutting_in_between_two_sentences(self):
         self.ask_question()
-        self.do(Sentence("Sprawdzam."), SpeechStarted(), Spoken())
+        self.do(Sentence("Sprawdzam pocztę w skrzynce."), SpeechStarted(), Spoken())
         self.state(State.THINKING)
-        self.assertEqual(self.do(Speech("nie to, kalendarz", overlap=True)), [Interrupt()])
-        self.state(State.LISTENING)
+        # Its own voice, then the user's: the work goes on with the remark.
+        self.assertEqual(self.do(Speech("pocztę w skrzynce", overlap=True), Timeout("question")), [])
+        self.assertEqual(self.do(Speech("nie to, kalendarz", overlap=True), Timeout("question"))[-1], Remark("nie to, kalendarz"))
+        self.state(State.THINKING)
 
     def test_a_nod_or_a_cough_does_not_cut_in(self):
         for text in ("mhm", "Tak, tak.", "no dobra", "Yeah.", "", "Uh-huh.", "Uh oh.", "Mm-hmm.", "MKM.", "Ага.", "Эх.", "Aha"):

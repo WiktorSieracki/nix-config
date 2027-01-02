@@ -276,7 +276,30 @@ next "hej Claude". So do "dzięki, to wszystko" and "do widzenia".
   to Claude as a question before.
 - It ends after the same silence that ends a question, so "Dzięki, Claude… a teraz
   sprawdź pogodę" goes on. After an unsent order thanks are only polite.
-- While it speaks, it cuts in. While it works in silence, the work is finished and
+- While it speaks, it cuts in. While it works in silence (see the remarks below), the work is finished and
   the answer read first: thanks often follow an order. "Dzięki, to wszystko" and
   "stop" end it at once.
 - The goodbye is a fixed sentence. The session is closed before it is said.
+
+## 2027-01-02 — remarks while it works
+
+What the user says while Claude thinks or uses a tool goes into the running turn;
+before, it was thrown away. Nothing is interrupted. A short tone means "heard".
+
+Measured with Claude Code 2.1.358 and SDK 0.2.180:
+
+- A message sent during a tool is read when that tool is done, in the same turn and
+  with one result. So a remark waits for a long command.
+- `priority: "now"` is quicker, but stops an answer that is being written, and moves
+  a command to the background, whose result then comes outside of any turn. Not used.
+- A message that comes while the last words are written starts a turn of its own, with
+  a second result. `turn` waits for it, or every later answer would belong to the
+  question before. `--replay-user-messages` tells when a remark was read.
+- **An interrupt alone does not stop the work when a remark is waiting**: Claude Code
+  goes on with the remark. It takes `cancel_queued`, which the SDK's `interrupt()`
+  does not know, hence the private `_send_control_request`. A test fails when an update
+  removes it.
+
+Noise: hums, nods and single words are no remark ("Hej Claude, taniej" is). An answer
+that is ready waits until the remark is over; a noise without an end holds it 10 s. What is said in the room by
+others does reach Claude, who is told to leave it out.

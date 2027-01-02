@@ -5,12 +5,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, SystemMessage
+from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, SystemMessage, UserMessage
+from claude_agent_sdk._internal.query import Query
 from claude_agent_sdk.types import StreamEvent
 
 from voice import draw, screen, windows
-from voice.brain import ERRORS, NO_CONNECTION, TROUBLE, Memory, Session, options
-from voice.conversation import Ask, Failed, Sentence, TurnDone
+from voice.brain import ERRORS, MEANWHILE, NO_CONNECTION, TROUBLE, Memory, Session, options
+from voice.conversation import CUT_IN, Ask, Failed, Sentence, TurnDone
 from voice.screen import Monitor
 
 HAND = ("move", "click", "drag", "scroll")
@@ -28,7 +29,8 @@ def result(error=False):
 
 
 class FakeClient:
-    """Answers each question with the next list of messages."""
+    """Answers each question with the next list of messages. "read" is the moment when
+    Claude Code hands over what came in meanwhile, "wait" lasts until `go` or a stop."""
 
     turns = []
     broken = False
@@ -38,7 +40,10 @@ class FakeClient:
     def __init__(self, options):
         self.options = options
         self.asked = []
-        self.interrupted = asyncio.Event()
+        self.interrupted = self.go = asyncio.Event()
+        self.unread = []
+        self.cancelled = False
+        self._query = self
 
     async def __aenter__(self):
         if FakeClient.broken:
@@ -54,7 +59,17 @@ class FakeClient:
         return False
 
     async def query(self, text):
-        self.asked.append(text)
+        if isinstance(text, str):
+            self.asked.append(text)
+            return
+        async for message in text:
+            self.asked.append(message["message"]["content"])
+            self.unread.append(message["uuid"])
+
+    async def _send_control_request(self, request):
+        self.cancelled = request == {"subtype": "interrupt", "cancel_queued": True}
+        self.unread.clear()
+        self.interrupted.set()
 
     async def interrupt(self):
         self.interrupted.set()
@@ -68,6 +83,11 @@ class FakeClient:
         for message in FakeClient.turns.pop(0):
             if message == "wait":
                 await self.interrupted.wait()
+                self.interrupted.clear()
+            elif message == "read":
+                for key in self.unread:
+                    yield UserMessage("", uuid=key)
+                self.unread.clear()
             else:
                 yield message
 
@@ -124,6 +144,63 @@ class Brain(unittest.IsolatedAsyncioTestCase):
         await self.session.interrupt()
         await self.say("dalej")
         self.assertEqual(self.events, [Sentence("Raz."), Sentence("Trzy."), TurnDone()])
+
+    async def remark(self, text):
+        await self.session.remark(text)
+        await asyncio.sleep(0.02)
+
+    async def test_a_remark_goes_into_the_running_turn(self):
+        self.start([delta("Sprawdzam. "), "wait", "read", delta("Masło też. "), result()], [result()])
+        await self.say()
+        await self.remark("i masło")
+        client = FakeClient.last
+        self.assertEqual(client.asked, ["pytanie", f"{MEANWHILE}\ni masło"])
+        client.go.set()
+        await asyncio.sleep(0.02)
+        self.assertEqual(self.events, [Sentence("Sprawdzam."), Sentence("Masło też."), TurnDone()])
+        self.assertEqual(len(FakeClient.turns), 1)
+
+    async def test_a_remark_that_was_not_read_in_time_has_a_turn_of_its_own(self):
+        self.start([delta("Raz. "), "wait", result(error=True)], ["read", delta("Dwa. "), result()], [delta("Trzy. "), result()])
+        await self.say()
+        await self.remark("i masło")
+        await self.remark("i chleb")
+        FakeClient.last.go.set()
+        await asyncio.sleep(0.02)
+        # One end for both, and the next answer belongs to the next question.
+        self.assertEqual(self.events, [Sentence("Raz."), Sentence("Dwa."), TurnDone()])
+        await self.say("dalej")
+        self.assertEqual(self.events[3:], [Sentence("Trzy."), TurnDone()])
+
+    async def test_a_remark_before_the_question_is_on_its_way(self):
+        self.start(["read", result()])
+        self.session.send("pytanie")
+        await self.remark("i masło")
+        self.assertEqual(FakeClient.last.asked, ["pytanie", f"{MEANWHILE}\ni masło"])
+        self.assertEqual(self.events, [TurnDone()])
+
+    async def test_stop_takes_unread_remarks_back(self):
+        # Or Claude Code would start the work again with them.
+        self.start(["wait", result()], [delta("Nowe. "), result()])
+        await self.say()
+        await self.remark("i masło")
+        await self.session.interrupt()
+        self.assertTrue(FakeClient.last.cancelled)
+        await self.say("co innego")
+        self.assertEqual(FakeClient.last.asked[-1], "co innego")
+        self.assertEqual(self.events, [Sentence("Nowe."), TurnDone()])
+
+    async def test_cutting_in_does_not_lose_an_unread_remark(self):
+        self.start(["wait", result()], [result()])
+        await self.say()
+        await self.remark("i masło")
+        await self.session.interrupt()
+        await self.say(f"{CUT_IN}Raz.]\nile to kosztuje?")
+        self.assertEqual(FakeClient.last.asked[-1], f"{MEANWHILE}\ni masło\n{CUT_IN}Raz.]\nile to kosztuje?")
+
+    def test_the_library_still_has_what_stopping_needs(self):
+        # Not part of its public interface: interrupt() cannot take remarks back.
+        self.assertTrue(asyncio.iscoroutinefunction(Query._send_control_request))
 
     async def test_errors_become_polish(self):
         limit = AssistantMessage(content=[], model="m", error="rate_limit")

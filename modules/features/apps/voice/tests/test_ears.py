@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from voice.audio import FRAME, RATE
+from voice.conversation import Conversation, Remark, Sentence, Speech, State, Timeout
 from voice.phrases import Kind, parse
 
 MODELS = os.environ.get("VOICE_MODELS")
@@ -64,3 +65,20 @@ class Hearing(unittest.TestCase):
         click[:40] = 0.9
         self.assertEqual("".join(self.hear(click)), "")
         self.assertFalse(self.ears.speaking)
+
+    def test_noise_does_not_reach_claude_while_it_works(self):
+        rng = np.random.default_rng(3)
+        bang, keys = np.zeros(RATE), np.zeros(RATE * 2)
+        bang[2000:6000] = rng.normal(0, 0.6, 4000) * np.exp(-np.arange(4000) / 700)
+        for i in range(0, len(keys) - 400, 2600):
+            keys[i : i + 400] = rng.normal(0, 0.25, 400) * np.exp(-np.arange(400) / 60)
+        fan = np.convolve(rng.normal(0, 0.3, RATE * 2), np.ones(24) / 24, "same")
+        for name, noise in (("bang", bang), ("keys", keys), ("fan", fan)):
+            with self.subTest(name):
+                talk = Conversation(state=State.THINKING, turn_done=False)
+                done = [a for text in self.hear(noise) for a in talk.handle(Speech(text))]
+                done += talk.handle(Timeout("question"))
+                self.assertFalse([a for a in done if isinstance(a, Remark)])
+                self.assertIs(talk.state, State.THINKING)
+                talk.handle(Sentence("Gotowe."))
+                self.assertIs(talk.state, State.SPEAKING)
