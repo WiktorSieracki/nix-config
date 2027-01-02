@@ -82,9 +82,11 @@ class Service:
             if samples is None:
                 self.handle(c.SpeechStarted())
                 continue
-            text = await loop.run_in_executor(self.hearing, self.ears.transcribe, samples)
-            overlap = self.saying is not None or began < self.quiet_since + ECHO_SECONDS
-            self.handle(c.Speech(text, overlap))
+            self.heard(await loop.run_in_executor(self.hearing, self.ears.transcribe, samples), began)
+
+    def heard(self, text: str, began: float):
+        overlap = self.saying is not None or began < self.quiet_since + ECHO_SECONDS
+        self.handle(c.Speech(text, overlap))
 
     # --- actions out
 
@@ -277,7 +279,6 @@ class Service:
 
 async def serve(socket: Path, models: Path):
     from .brain import Memory, Session, options
-    from .ears import Ears
     from .mouth import Mouth
 
     started = time.monotonic()
@@ -286,14 +287,26 @@ async def serve(socket: Path, models: Path):
 
     # The user chose to be asked about nothing. VOICE_ASK=1 brings the questions back.
     asks = os.environ.get("VOICE_ASK") == "1"
+    # Set on the server: its ears and its speaker are this phone, and there is no screen.
+    phone = os.environ.get("VOICE_PHONE")
     memory = Memory(state, Path(os.environ.get("VOICE_BOOT_ID", "/proc/sys/kernel/random/boot_id")))
 
     def new_session(emit, before: bool):
         """A wake goes on with the last conversation since the computer was started."""
         last = memory.before if before else memory.last
-        return Session(emit, options(home, os.environ.get("VOICE_MODEL", "sonnet"), last, asks), memory)
+        chosen = options(home, os.environ.get("VOICE_MODEL", "sonnet"), last, asks, desktop=not phone)
+        return Session(emit, chosen, memory, desktop=not phone)
 
-    service = Service(Ears(models), Mouth(models), new_session, History(state / "history.jsonl", memory.boot))
+    if phone:
+        from .phone import PhoneService
+
+        # No panel shows the history there, so it does not reach the disk.
+        history = Path(os.environ["XDG_RUNTIME_DIR"]) / "voice-history.jsonl"
+        service = PhoneService(phone, Mouth(models), new_session, memory, history)
+    else:
+        from .ears import Ears
+
+        service = Service(Ears(models), Mouth(models), new_session, History(state / "history.jsonl", memory.boot))
     log.info("models loaded in %.1f s", time.monotonic() - started)
     await service.run(socket)
     raise SystemExit(1)

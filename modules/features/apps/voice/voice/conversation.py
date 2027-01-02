@@ -196,6 +196,8 @@ class Conversation:
     cut: str = ""
     # It hears itself: speakers instead of a headset.
     echoes: bool = False
+    # Known from the start: an open speaker beside the microphone, as on a phone.
+    speakers: bool = False
     # What waits for its turn, and whether it was typed.
     pending: deque = field(default_factory=deque)
     # The turn that runs was typed: its answer makes no sound. Then the state is
@@ -295,7 +297,7 @@ class Conversation:
             self.rest, self.called = self.state, False
             self.out.append(Open(False))
             self.said = []
-            self.echoes = False
+            self.echoes = self.speakers
         elif not self.silent:
             self.rest = State.LISTENING
         self._cancel("idle", "question", "still")
@@ -512,7 +514,7 @@ class Conversation:
         self.turn_done = True
         self.question = []
         self.said = []
-        self.echoes = False
+        self.echoes = self.speakers
         self.state = State.LISTENING
         self._start("idle", IDLE_SECONDS)
 
