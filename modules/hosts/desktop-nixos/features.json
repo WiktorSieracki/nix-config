@@ -13,7 +13,8 @@
     "waydroid",
     "hcloud",
     "affine",
-    "usage-history"
+    "usage-history",
+    "notify"
   ],
   "users": {
     "wiktor": [
