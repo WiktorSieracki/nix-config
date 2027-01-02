@@ -3,10 +3,15 @@
   # exam clients, betas). With binfmt registered, `./Foo.AppImage` just runs:
   # the kernel hands it to appimage-run, which provides the FHS environment
   # NixOS lacks. nix-ld in the core floor covers plain prebuilt ELF binaries.
-  flake.modules.nixos.appimage = {
+  flake.modules.nixos.appimage = {pkgs, ...}: {
     programs.appimage = {
       enable = true;
       binfmt = true;
+      # Without this an AppImage started by niri dies with the short-lived
+      # process that launched it. See ../apps/discord/notes.md (2027-01-01).
+      package = pkgs.appimage-run.override {
+        buildFHSEnv = args: pkgs.buildFHSEnv (args // {dieWithParent = false;});
+      };
     };
   };
 
@@ -25,6 +30,10 @@
   # still exits 0 there, so the output is what tells the two cases apart).
   flake.featureTests.appimage = {
     testScript = ''
+      # An AppImage started by niri must survive the exit of the process that
+      # launched it (modules/features/apps/discord/notes.md, 2027-01-01).
+      machine.fail("grep -q -- --die-with-parent $(command -v appimage-run)")
+
       reg = machine.succeed("cat /proc/sys/fs/binfmt_misc/appimage_type_2")
       assert reg.startswith("enabled"), reg
 

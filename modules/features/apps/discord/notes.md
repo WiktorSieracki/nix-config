@@ -45,3 +45,36 @@ or it silently masks the Nix-managed config.
 **Still open**: the other Electron apps in this config (obsidian, affine, bruno,
 teams-for-linux) are still on XWayland for the same reason and would hit fault 1
 if they ever need to capture the screen.
+
+## Gotcha: Discord started by niri dies within a second (2027-01-01)
+
+**Symptom**: `Mod+D`, the launcher and `niri msg action spawn -- Discord` did
+nothing visible. From a terminal, or as `sh -c 'Discord; :'`, it worked.
+
+**Cause**: nixpkgs now runs Discord in an FHS sandbox (`buildFHSEnv`), and its
+bwrap gets `--die-with-parent` by default. niri starts programs through a helper
+process that exits right after the start, and the kernel then kills bwrap with
+everything in it. Same cause as in `../pokexgames/notes.md` (2026-11-20);
+upstream: niri-wm/niri#3482, containers/bubblewrap#692.
+
+**Fix**: `dieWithParent = false`, passed in through Discord's `buildFHSEnv`
+argument. The bind and the `.desktop` entry use the same package.
+
+**Who else**: every `*-bwrap` derivation behind the desktop, the laptop, their
+on-demand programs and the features no host enables was listed. Besides
+`pokexgames` (already fixed) only `todoist` and `appimage-run` had the flag;
+both are fixed the same way. To repeat the check for a host:
+
+```
+nix-store -qR $(nix eval --raw .#nixosConfigurations.desktopNixos.config.system.build.toplevel.drvPath) | grep -- '-bwrap.drv$'
+```
+
+**Tests**: `launch` tests (todoist, firefox, vscode, t3code) now kill the process
+that started the app once its window is open, and the window has to stay. Without
+a network Discord never shows a window, so its own test looks at the renderer
+process instead.
+
+**Trying it next to a running Discord**: start it with `XDG_CONFIG_HOME` set to an
+empty directory, otherwise it hands over to the running instance and exits.
+Closing that window only hides it, and Discord overwrites its own environment, so
+find leftovers by parent process or open files, not by `/proc/<pid>/environ`.

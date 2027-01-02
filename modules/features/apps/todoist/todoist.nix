@@ -4,10 +4,22 @@
   # XWayland (blurry on HiDPI, no Wayland IME). Bake the variable into the
   # package so both the niri bind and the .desktop entry (Exec=todoist-electron,
   # resolved off PATH) get a Wayland-native session. Same trick as discord.
+  #
+  # dieWithParent: the process niri (or the bar) starts the app from may exit
+  # first, and bwrap's --die-with-parent would then kill the app. See
+  # ../discord/notes.md (2027-01-01).
   mkTodoistApp = pkgs:
     pkgs.symlinkJoin {
       name = "todoist-electron-wayland";
-      paths = [pkgs.todoist-electron];
+      paths = [
+        (pkgs.todoist-electron.override {
+          appimageTools =
+            pkgs.appimageTools
+            // {
+              wrapAppImage = args: pkgs.appimageTools.wrapAppImage (args // {dieWithParent = false;});
+            };
+        })
+      ];
       nativeBuildInputs = [pkgs.makeWrapper];
       postBuild = ''
         wrapProgram $out/bin/todoist-electron --set NIXOS_OZONE_WL 1
@@ -113,6 +125,11 @@ in {
   # runtime: real store paths instead of placeholders, and an enabled flag in
   # plugins.json.
   flake.featureTests.todoist = {
+    # Opens the window and then takes the launching process away, as niri does.
+    launch = {
+      command = "todoist-electron";
+      window = "Todoist";
+    };
     testScript = ''
       # The Wayland flags hang off this variable, so guard the wrapper that sets it.
       machine.succeed("grep -q NIXOS_OZONE_WL $(command -v todoist-electron)")

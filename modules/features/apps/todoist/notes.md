@@ -201,3 +201,9 @@ repeated, or the old state would flash back. `td` calls are killed after 30 s; a
 write that timed out may still have reached Todoist, and its error says so. The
 text of a failed add or edit waits in `Main.qml` (in memory, so until noctalia
 restarts) and the panel offers it again when the field or editor is free.
+
+## 2027-01-01 — the app no longer dies with the process that started it
+
+nixpkgs runs the app in bwrap with `--die-with-parent`; started directly by niri
+it was gone after about 3 s. The package now sets `dieWithParent = false`. Cause
+and the check for other programs: `../discord/notes.md` (2027-01-01).

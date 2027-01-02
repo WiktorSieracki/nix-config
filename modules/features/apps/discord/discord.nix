@@ -4,10 +4,18 @@ let
   # sharing captures a dead XWayland root window. Bake the variable into the
   # package so both the niri bind and the .desktop entry (Exec=Discord, resolved
   # off PATH) get a Wayland-native session. See notes.md.
+  #
+  # nixpkgs runs Discord in an FHS sandbox whose bwrap gets --die-with-parent.
+  # niri starts programs through a helper process that exits right away, so
+  # Discord would be killed within a second. Same fix as pokexgames and todoist.
   mkDiscord = pkgs:
     pkgs.symlinkJoin {
       name = "discord-wayland";
-      paths = [pkgs.discord];
+      paths = [
+        (pkgs.discord.override {
+          buildFHSEnv = args: pkgs.buildFHSEnv (args // {dieWithParent = false;});
+        })
+      ];
       nativeBuildInputs = [pkgs.makeWrapper];
       postBuild = ''
         wrapProgram $out/bin/Discord --set NIXOS_OZONE_WL 1
@@ -44,6 +52,34 @@ in {
       # Screen sharing is dead-on-arrival unless Electron runs Wayland-native,
       # so guard the wrapper that flips it on.
       machine.succeed("grep -q NIXOS_OZONE_WL $(command -v Discord)")
+
+      # Discord has to outlive the process that started it, as under niri.
+      # Not a `launch` test: without a network Discord never shows its window.
+      import time
+      renderer = "pgrep -u probe -f 'Discord.*--type=renderer'"
+      machine.succeed("Xvfb :7 >/dev/null 2>&1 &")
+      machine.succeed("su - probe -c 'DISPLAY=:7 launch-parent >/tmp/discord.log 2>&1 &'")
+      try:
+          machine.wait_until_succeeds(renderer, timeout=90)
+          machine.succeed("kill -9 $(cat /tmp/launch-parent.pid)")
+          time.sleep(3)
+          machine.succeed(renderer)
+      except Exception:
+          print(machine.execute("tail -40 /tmp/discord.log")[1])
+          raise
     '';
+    extraNixosModules = [
+      ({pkgs, ...}: {
+        users.users.probe.isNormalUser = true;
+        environment.systemPackages = [
+          pkgs.xorg-server # Xvfb
+          (pkgs.writeShellScriptBin "launch-parent" ''
+            echo $$ > /tmp/launch-parent.pid
+            Discord &
+            exec sleep infinity
+          '')
+        ];
+      })
+    ];
   };
 }
