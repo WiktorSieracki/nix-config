@@ -10,7 +10,7 @@ if [ "${1:-}" = "--help" ]; then
   exit 0
 fi
 
-on_phone 'command -v python3 pulseaudio > /dev/null || pkg install -y python pulseaudio'
+on_phone 'command -v python3 > /dev/null && command -v pulseaudio > /dev/null || pkg install -y python pulseaudio'
 
 # The models are 670 MB and hardly ever change.
 on_phone 'mkdir -p ~/voice-phone ~/.termux/boot'

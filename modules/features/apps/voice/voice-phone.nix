@@ -69,6 +69,9 @@
       python3 -m unittest discover -s tests_phone -t . -p '${files}' -v 2>&1 | tee $out
     '';
 in {
+  # Compiled here: no public cache has Piper without these parts.
+  flake.cachePackages.piper-tts-small = smallPiper;
+
   flake.modules.nixos.voice-phone.networking.firewall.interfaces.tailscale0.allowedTCPPorts = [port];
 
   flake.modules.homeManager.voice-phone = {
@@ -140,10 +143,12 @@ in {
         mkdir bin home
         printf '#!%s\nfor last; do :; done\nexec sh -c "$last"\n' ${pkgs.runtimeShell} > bin/ssh
         printf '#!%s\necho "$@" >> $HOME/ran; test ! -e $HOME/deaf\n' ${pkgs.runtimeShell} > bin/python3
-        printf '#!%s\n' ${pkgs.runtimeShell} | tee bin/pulseaudio > bin/pkg
+        # Python is there already, PulseAudio is not.
+        printf '#!%s\necho "$@" > $HOME/pkg; install -m 755 $0 ''${0%%/*}/pulseaudio\n' ${pkgs.runtimeShell} > bin/pkg
         chmod +x bin/*
 
         voice-phone-install | grep "copying the models"
+        grep -qx "install -y python pulseaudio" home/pkg
         cmp home/voice-phone/voice_phone.py ${./phone/voice_phone.py}
         test -x home/.termux/boot/voice-phone -a -s home/voice-phone/lib/libsherpa-onnx-c-api.so
         grep -q "voice_phone.py check" home/ran
