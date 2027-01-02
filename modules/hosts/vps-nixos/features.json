@@ -21,7 +21,8 @@
       "syncthing",
       "t3code-server",
       "todoist-cli",
-      "gazeta"
+      "gazeta",
+      "voice-phone"
     ]
   }
 }
