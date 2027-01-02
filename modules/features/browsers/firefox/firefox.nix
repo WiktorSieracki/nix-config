@@ -2,34 +2,44 @@
   flake.niriBinds.firefox = {
     pkgs,
     lib,
-  }: {
+  }: let
+    # The account's own Firefox carries the policies set below, pkgs.firefox does
+    # not. Accounts without this feature share the binds and get the plain one.
+    firefox = "${pkgs.writeShellScript "firefox" ''PATH="$PATH:${lib.makeBinPath [pkgs.firefox]}" exec firefox "$@"''}";
+  in {
     "Mod+B" = _: {
       props."hotkey-overlay-title" = "Open a Browser: Firefox";
-      content."spawn" = "${lib.getExe pkgs.firefox}";
+      content."spawn" = firefox;
     };
     "Mod+A" = _: {
       props."hotkey-overlay-title" = "Open claude in Firefox";
-      content."spawn" = ["${lib.getExe pkgs.firefox}" "--new-window" "https://claude.ai/new?incognito"];
+      content."spawn" = [firefox "--new-window" "https://claude.ai/new?incognito"];
     };
     "Mod+G" = _: {
       props."hotkey-overlay-title" = "Open gmail in Firefox";
-      content."spawn" = ["${lib.getExe pkgs.firefox}" "--new-window" "https://mail.google.com/mail/u/1/#all"];
+      content."spawn" = [firefox "--new-window" "https://mail.google.com/mail/u/1/#all"];
     };
     "Mod+Shift+C" = _: {
       props."hotkey-overlay-title" = "Open calendar in Firefox";
-      content."spawn" = ["${lib.getExe pkgs.firefox}" "--new-window" "https://calendar.google.com/calendar/u/1/r?pli=1"];
+      content."spawn" = [firefox "--new-window" "https://calendar.google.com/calendar/u/1/r?pli=1"];
     };
     "Mod+N" = _: {
       props."hotkey-overlay-title" = "Open notion in Firefox";
-      content."spawn" = ["${lib.getExe pkgs.firefox}" "--new-window" "https://www.notion.so"];
+      content."spawn" = [firefox "--new-window" "https://www.notion.so"];
     };
   };
 
-  flake.modules.homeManager.firefox = {pkgs, ...}: let
+  flake.modules.homeManager.firefox = {
+    pkgs,
+    lib,
+    ...
+  }: let
     # Upstream's setup.py calls the project "pywalfox", and nixpkgs now fails a
     # Python package whose pname differs from it. Drop once nixpkgs renames it:
     # https://github.com/NixOS/nixpkgs/issues/608011
     pywalfox-native = pkgs.pywalfox-native.overrideAttrs {pname = "pywalfox";};
+
+    youtube-auto-hd-fps = inputs.firefox-addons.packages."x86_64-linux".youtube-auto-hd-fps;
   in {
     programs.firefox = {
       enable = true;
@@ -46,6 +56,16 @@
           type = "stdio";
           allowed_extensions = ["pywalfox@frewacom.org"];
         }))
+      ];
+
+      # Installed by policy, not through the profile's `extensions.packages`: only
+      # then does Firefox grant a Manifest V3 extension its sites without a click.
+      # "normal" still lets it be switched off in about:addons.
+      globalExtensions = [
+        {
+          package = youtube-auto-hd-fps;
+          settings.installation_mode = "normal_installed";
+        }
       ];
 
       profiles.wiktor = {
@@ -114,6 +134,10 @@
           # sits at its default (1 = homepage) and Firefox only *offers* to
           # restore behind a button; see notes.md 2026-09-06.
           "browser.startup.page" = 3;
+
+          # Without this Firefox ignores the storage.js below when it installs the
+          # extension. Side effect: an uninstalled extension leaves its data behind.
+          "extensions.webextensions.keepStorageOnUninstall" = true;
         };
 
         userChrome = ''
@@ -132,6 +156,14 @@
         ];
       };
     };
+
+    # YouTube starts in 1440p, or the best quality below it that the video has.
+    # Firefox imports this file once, when it installs the extension. Do not use
+    # `extensions.settings` instead: it hides the data of every other extension
+    # (notes.md 2027-01-01).
+    home.file.".mozilla/firefox/wiktor/browser-extension-data/${youtube-auto-hd-fps.addonId}/storage.js".text = builtins.toJSON {
+      qualities = lib.genAttrs ["60" "50" "30"] (_fps: 1440);
+    };
   };
 
   flake.featureMeta.firefox = {
@@ -147,8 +179,9 @@
   };
 
   # firefox-addons extensions are fetched from addons.mozilla.org as
-  # fixed-output derivations — stub them out in the feature test to avoid
-  # marketplace network deps at test-build time.
+  # fixed-output derivations — stub the profile's ones out in the feature test
+  # to avoid marketplace network deps at test-build time. The YouTube one stays:
+  # its settings arrive through a Firefox mechanism worth watching (see below).
   flake.featureTests.firefox = {
     launch = {
       command = "firefox";
@@ -176,6 +209,18 @@
           "cat /home/tester/.mozilla/native-messaging-hosts/pywalfox.json"
       ))
       machine.succeed(f"test -x {manifest['path']}")
+
+      # The YouTube quality: Firefox renames storage.js once it has imported it
+      # into the extension's own storage. It stays under its old name when the
+      # extension is missing or Firefox skipped the import (notes.md 2027-01-01).
+      seed = "/home/tester/.mozilla/firefox/wiktor/browser-extension-data/avi6106@gmail.com/storage.js"
+      machine.succeed("su - tester -c 'firefox --headless >/dev/null 2>&1 &'")
+      machine.wait_until_succeeds(f"test -e {seed}.migrated", timeout=60)
+      qualities = json.loads(machine.succeed(f"cat {seed}.migrated"))["qualities"]
+      assert qualities == {"60": 1440, "50": 1440, "30": 1440}, qualities
+      # `launch` opens the same profile next.
+      machine.succeed("pkill -u tester firefox")
+      machine.wait_until_fails("pgrep -u tester firefox", timeout=30)
     '';
   };
 }
