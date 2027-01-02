@@ -16,8 +16,12 @@ compiled the patched turbo (22 to 39 minutes) and then the app (20 to 24), one
 after the other, and hit CI's 60-minute limit. turbo is a build tool and does
 not end up in the app, so the feature takes the static binary from npm
 (`@turbo/linux-64`, MIT) instead. Once nixpkgs' turbo is in cache.nixos.org
-again (NixOS/nixpkgs#607394), drop both overrides from `modrinth.nix`.
+again (NixOS/nixpkgs#607394), drop the `turbo` override from `modrinth.nix`.
 
 The app itself still compiles on every build of the desktop: its license list
 has `unfreeRedistributable`, so Hydra does not build it and our public cache may
 not hold it (`modules/cache-packages.nix`).
+
+Its check phase is off: on the CI runner it compiled the app a second time
+(10.5 minutes) for one upstream unit test. The feature test checks the built
+package either way.

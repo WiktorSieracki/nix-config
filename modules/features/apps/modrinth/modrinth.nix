@@ -53,9 +53,11 @@
         sourceProvenance = [lib.sourceTypes.binaryNativeCode];
       };
     });
-    modrinth-app-unwrapped = pkgs.modrinth-app-unwrapped.override {
+    # doCheck: upstream's check compiles the app a second time, ten minutes, to
+    # run its single unit test.
+    modrinth-app-unwrapped = (pkgs.modrinth-app-unwrapped.override {
       turbo = pkgs.turbo.override {inherit turbo-unwrapped;};
-    };
+    }).overrideAttrs {doCheck = false;};
     modrinth-app = (pkgs.modrinth-app.override {inherit modrinth-app-unwrapped;}).overrideAttrs (old: {
       runtimeDependencies = old.runtimeDependencies + ":" + lib.makeLibraryPath gameLibs;
     });
