@@ -46,6 +46,8 @@ class State(enum.Enum):
     CONFIRMING = "confirming"
 
 
+# Said when the user ends the conversation. Not by Claude: that would take seconds.
+BYE = "Na razie!"
 # Tells Claude, and not the user, where the user cut in.
 CUT_IN = "[I cut in while you were saying: "
 
@@ -204,6 +206,11 @@ class Conversation:
     rest: State = State.LISTENING
     # The user said the wake phrase meanwhile and waits for a sound.
     called: bool = False
+    # The user said goodbye. It counts once nothing else follows, and after the
+    # answer that is on its way.
+    bye: bool = False
+    # BYE is being said; the conversation itself is over.
+    leaving: bool = False
     out: list = field(default_factory=list)
 
     def handle(self, event) -> list:
@@ -264,7 +271,9 @@ class Conversation:
 
     def _written(self, text: str):
         kind = parse(text).kind
-        if self.asked:
+        if self.leaving and kind is Kind.STOP:
+            self._close()
+        elif self.asked:
             if self.talking:
                 self.talking = False
                 self.out.append(Hush())
@@ -331,17 +340,24 @@ class Conversation:
 
     def _started(self):
         if self.state is State.LISTENING:
-            if self.question:
+            if self.question or self.bye:
                 self._start("question", SPEECH_SECONDS)
             else:
                 self._start("idle", SPEECH_SECONDS + IDLE_SECONDS)
         elif self.state is State.CONFIRMING:
             self._start("confirm", SPEECH_SECONDS + CONFIRM_SECONDS)
-        elif self.talking and not self.asked and not self.echoes:
+        elif self.talking and not self.asked and not self.echoes and not self.leaving:
             self._start("cut", CUT_SECONDS)
 
     def _heard(self, speech: Speech):
         heard = parse(speech.text)
+        if self.leaving:
+            if heard.kind is Kind.STOP:
+                return self._close()
+            if heard.kind is not Kind.WAKE:
+                return
+            self._drop()
+            self.state = State.WAITING
         if self.state is State.WAITING:
             if heard.kind is Kind.WAKE:
                 self._open(resume=False)
@@ -350,14 +366,17 @@ class Conversation:
             if speech.overlap and self._echo(speech.text):
                 return self._question("")
             self._question(heard.rest if heard.kind is Kind.WAKE else speech.text)
-        elif heard.kind is Kind.CLOSE:
-            self._close()
+        elif heard.kind is Kind.CLOSE or (heard.kind is Kind.GOODBYE and self.asked):
+            self._leave()
         elif heard.kind is Kind.STOP:
             self._stop()
         elif self.state is State.CONFIRMING:
             self._confirm(heard.kind, speech)
         elif not self.asked and (self.state is State.SPEAKING or speech.overlap):
             self._cut_in(heard.rest if heard.kind is Kind.WAKE else speech.text, heard.kind)
+        elif heard.kind is Kind.GOODBYE:
+            # Thanks for an order, perhaps: what it is doing gets done.
+            self.bye = True
 
     def _echo(self, text: str, shortest: int = 1) -> bool:
         """Claude's own last words, from a speaker or a loud headset."""
@@ -399,17 +418,23 @@ class Conversation:
         if kind is Kind.CLOSE:
             # "Kup mleko i chleb. To wszystko." ends the order, not the talk.
             if not self.question or re.search(r"dzi[ęe]?k|koniec", text.lower()):
-                return self._close()
+                return self._leave()
+            text = ""
+        elif kind is Kind.GOODBYE:
+            # After an order it is only polite.
+            self.bye = not self.question
             text = ""
         elif kind is Kind.STOP:
             self.question = []
+            self.bye = False
             text = ""
         elif kind is Kind.RESUME and not self.question:
             self.out.append(Close())
             return self._open(resume=True)
         if text:
             self.question.append(text)
-        if self.question:
+            self.bye = False
+        if self.question or self.bye:
             self._start("question", QUESTION_SECONDS)
         else:
             self._start("idle", IDLE_SECONDS)
@@ -433,6 +458,8 @@ class Conversation:
             self.cut = ""
             self.turn_done = False
             self._think()
+        elif name == "question" and self.state is State.LISTENING and self.bye:
+            self._leave()
         elif name == "idle" and self.state is State.LISTENING:
             self._close()
         elif name == "confirm" and self.state is State.CONFIRMING:
@@ -489,7 +516,9 @@ class Conversation:
         if not self.talking:
             return
         self.talking = False
-        if self.asked:
+        if self.leaving:
+            self._close()
+        elif self.asked:
             self.state = State.CONFIRMING
             self.out.append(Play("listening"))
             self._start("confirm", CONFIRM_SECONDS)
@@ -517,6 +546,8 @@ class Conversation:
         self._start("idle", IDLE_SECONDS)
 
     def _listen(self, sound: bool = True):
+        if self.bye:
+            return self._leave()
         self._cancel("still")
         self.state = State.LISTENING
         if sound:
@@ -534,7 +565,7 @@ class Conversation:
         waiting += [item for item in self.queue if isinstance(item, Ask)]
         self.out += [Answer(ask.id, False) for ask in waiting]
         self.asked = self.held = None
-        self.silent = self.called = False
+        self.silent = self.called = self.bye = self.leaving = False
         self.cut = ""
         self.queue.clear()
         self.question = []
@@ -550,11 +581,23 @@ class Conversation:
         self.turn_done = True
         self._listen()
 
+    def _leave(self):
+        """The user ended it: a short goodbye, and then it waits to be woken."""
+        self._drop()
+        self._cancel(*TIMERS)
+        # What was typed still gets its answer.
+        self.pending = deque(item for item in self.pending if item[1])
+        self.turn_done = True
+        self.leaving = self.talking = True
+        self.state = State.SPEAKING
+        self.out += [Close(), Say(BYE)]
+
     def _close(self):
+        leaving = self.leaving
         self._drop()
         if self.state not in (State.WAITING, State.OFF):
             self._cancel(*TIMERS)
-            self.out += [Play("off"), Close()]
+            self.out += [Play("off")] if leaving else [Play("off"), Close()]
         self.turn_done = True
         self.state = State.WAITING
 

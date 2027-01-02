@@ -18,7 +18,7 @@ import numpy as np
 
 from tests.test_service import FakeEars, FakeMicrophone, FakeMouth, FakeSession, FakeSpeaker
 from voice import draw, screen
-from voice.conversation import Off, On, Sentence, TurnDone
+from voice.conversation import Off, On, Sentence, TurnDone, Timeout
 from voice.history import History
 from voice.pointer import Pointer
 from voice.screen import Monitor
@@ -127,7 +127,7 @@ async def main():
     sessions[0].emit(TurnDone())
     service.speaker.over.set()
     await until(look="listening", entries=14)
-    service.microphone.queue.put_nowait("Dzięki, to wszystko.")
+    service.handle(Timeout("idle"))
     await until(look="waiting")
     for monitor, before in zip(MONITORS, idle, strict=True):
         assert not difference(before, picture(monitor), bar=True), f"{monitor.name} is not back at rest"

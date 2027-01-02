@@ -1,7 +1,7 @@
 import unittest
 
 from voice.conversation import (
-    Answer, Ask, Close, Conversation, Failed, Hush, Interrupt, Off, On, Open,
+    BYE, Answer, Ask, Close, Conversation, Failed, Hush, Interrupt, Off, On, Open,
     Play, Say, Send, Sentence, Speech, SpeechStarted, Spoken, StartTimer, State,
     Timeout, TurnDone, CancelTimer, Write, Written,
 )  # fmt: skip
@@ -18,6 +18,10 @@ class Talk(unittest.TestCase):
 
     def ask_question(self, text="która godzina"):
         return self.do(Speech("Hej Claude"), Speech(text), Timeout("question"))
+
+    def goodbye(self, text="Dzięki, Claude."):
+        """Said, and then the silence that shows that nothing else follows."""
+        return self.do(SpeechStarted(), Speech(text), Timeout("question"))
 
     def state(self, want):
         self.assertIs(self.c.state, want)
@@ -63,7 +67,8 @@ class Talk(unittest.TestCase):
 
     def test_typed_is_not_lost_when_the_conversation_ends(self):
         self.do(Speech("Hej Claude"), Speech("raz"), Timeout("question"), Written("dwa"))
-        self.assertEqual(self.do(Speech("to wszystko"))[-2:], [Open(False), Send("dwa", True)])
+        self.do(Speech("to wszystko"))
+        self.assertEqual(self.do(Spoken()), [Play("off"), Open(False), Send("dwa", True)])
         self.do(TurnDone())
         self.state(State.WAITING)
 
@@ -72,7 +77,7 @@ class Talk(unittest.TestCase):
         self.assertEqual(self.do(Speech("Hej Claude, która godzina?")), [Play("thinking")])
         self.assertEqual(self.do(Sentence("b"), TurnDone()), [Write("b"), Send("która godzina?")])
         self.assertEqual(self.do(Sentence("Piąta."), TurnDone(), Spoken()), [Say("Piąta."), Play("listening")])
-        self.do(Speech("to wszystko"), Written("a"), Speech("Hej Claude"))
+        self.do(Speech("to wszystko"), Spoken(), Written("a"), Speech("Hej Claude"))
         self.assertEqual(self.do(TurnDone()), [Play("listening")])
         self.state(State.LISTENING)
 
@@ -116,7 +121,8 @@ class Talk(unittest.TestCase):
 
     def test_closing_phrase(self):
         self.do(Speech("Hej Claude"))
-        self.assertEqual(self.do(Speech("Dzięki, to wszystko.")), [Play("off"), Close()])
+        self.assertEqual(self.do(Speech("Dzięki, to wszystko.")), [Close(), Say(BYE)])
+        self.assertEqual(self.do(Spoken()), [Play("off")])
         self.state(State.WAITING)
 
     def test_silence_closes(self):
@@ -135,7 +141,7 @@ class Talk(unittest.TestCase):
         self.assertEqual(self.do(Timeout("question"))[-1], Send("co na obiad?"))
         self.c = Conversation()
         self.do(Speech("Hej Claude, usuń listę"))
-        self.assertEqual(self.do(Speech("Dzięki, to wszystko")), [Play("off"), Close()])
+        self.assertEqual(self.do(Speech("Dzięki, to wszystko")), [Close(), Say(BYE)])
 
     def test_that_is_all_may_end_an_order(self):
         self.do(Speech("Hej Claude, dopisz mleko i chleb."), Speech("To wszystko."))
@@ -194,7 +200,8 @@ class Talk(unittest.TestCase):
     def test_closing_while_speaking(self):
         self.ask_question()
         self.do(Sentence("Jeden."))
-        self.assertEqual(self.do(Speech("Dzięki, to wszystko")), [Hush(), Play("off"), Close()])
+        self.assertEqual(self.do(Speech("Dzięki, to wszystko")), [Hush(), Close(), Say(BYE)])
+        self.assertEqual(self.do(Spoken()), [Play("off")])
         self.state(State.WAITING)
 
     def test_other_speech_is_ignored_while_it_thinks(self):
@@ -278,7 +285,7 @@ class Talk(unittest.TestCase):
         self.c = Conversation()
         self.talking()
         self.do(SpeechStarted(), Timeout("cut"))
-        self.assertEqual(self.do(Speech("Dzięki, to wszystko", overlap=True)), [Play("off"), Close()])
+        self.assertEqual(self.do(Speech("Dzięki, to wszystko", overlap=True)), [Close(), Say(BYE)])
 
     def test_a_question_about_consent_is_not_cut(self):
         self.ask_question()
@@ -287,6 +294,108 @@ class Talk(unittest.TestCase):
         self.assertEqual(self.do(Timeout("cut"), Speech("czekaj, co to jest?", overlap=True)), [])
         self.do(Spoken())
         self.state(State.CONFIRMING)
+
+    # saying goodbye
+
+    def test_goodbye_gets_a_short_answer_and_then_it_waits(self):
+        for text in ("Dzięki, Claude.", "Dzięki cloud.", "dzięki klaud", "Dzięki, kloda.", "Do widzenia."):
+            with self.subTest(text):
+                self.c = Conversation()
+                self.do(Speech("Hej Claude"))
+                self.assertEqual(self.goodbye(text), [Close(), Say(BYE)])
+                self.assertEqual(self.do(Spoken()), [Play("off")])
+                self.state(State.WAITING)
+                self.assertEqual(self.do(SpeechStarted(), Speech("a jaka jutro pogoda?"), Timeout("question")), [])
+                self.assertEqual(self.do(Speech("Hej Claude")), [Open(False), Play("listening")])
+
+    def test_thanks_around_a_request_do_not_end_it(self):
+        # In one breath.
+        for text in ("Dopisz mleko, dzięki Claude.", "Dzięki Claude, a teraz dopisz mleko."):
+            self.c = Conversation()
+            self.do(Speech("Hej Claude"))
+            self.assertEqual(self.goodbye(text), [Play("thinking"), Send(text)])
+        # With a pause after the thanks.
+        self.c = Conversation()
+        self.do(Speech("Hej Claude"))
+        self.assertIn(StartTimer("question", 0.8), self.c.handle(Speech("Dzięki, Claude.")))
+        self.assertEqual(self.c.handle(SpeechStarted()), [StartTimer("question", 30)])
+        self.assertEqual(self.do(Speech("A dopisz mleko."), Timeout("question")), [Play("thinking"), Send("A dopisz mleko.")])
+        # With a pause before them.
+        self.c = Conversation()
+        self.do(Speech("Hej Claude, dopisz mleko."))
+        self.assertEqual(self.goodbye(), [Play("thinking"), Send("dopisz mleko.")])
+        self.do(Sentence("Jest."), TurnDone(), Spoken())
+        self.state(State.LISTENING)
+
+    def test_a_cough_after_the_goodbye_changes_nothing(self):
+        self.do(Speech("Hej Claude"), Speech("Dzięki, Claude."), SpeechStarted())
+        self.assertIn(StartTimer("question", 0.8), self.c.handle(Speech("")))
+        self.assertEqual(self.do(Timeout("question")), [Close(), Say(BYE)])
+
+    def test_goodbye_cuts_in(self):
+        for early in (False, True):  # Before and after it fell silent by itself.
+            with self.subTest(early):
+                self.c = Conversation()
+                self.talking()
+                silent = self.do(SpeechStarted(), *([Timeout("cut")] if early else []))
+                out = self.do(Speech("Dzięki, cloud.", overlap=True))
+                self.assertEqual(silent + out, [Hush(), Interrupt()])
+                # Nothing of the old answer comes any more.
+                self.assertEqual(self.do(Spoken(), Sentence("Druga to zakupy."), TurnDone()), [])
+                self.assertEqual(self.do(Timeout("question")), [Close(), Say(BYE)])
+                self.assertEqual(self.do(Spoken()), [Play("off")])
+                self.state(State.WAITING)
+
+    def test_thanks_and_a_question_cut_in(self):
+        self.talking()
+        self.do(SpeechStarted(), Speech("Dzięki, Claude.", overlap=True), SpeechStarted(), Speech("A co jutro?"))
+        sent = self.do(Timeout("question"))[-1]
+        self.assertEqual(sent, Send("[I cut in while you were saying: Masz dziś trzy rzeczy na liście.]\nA co jutro?"))
+
+    def test_goodbye_while_it_works_lets_it_finish(self):
+        self.ask_question("dopisz mleko")
+        self.assertEqual(self.do(Speech("Dzięki, Claude.")), [])
+        self.assertEqual(self.do(Sentence("Dopisałem."), TurnDone()), [Say("Dopisałem.")])
+        self.assertEqual(self.do(Spoken()), [Close(), Say(BYE)])
+        self.do(Spoken())
+        self.state(State.WAITING)
+        # Unless the user changes their mind.
+        for more in ("stop", "a masło?"):
+            self.ask_question("dopisz mleko")
+            self.do(Speech("Dzięki, Claude."), Sentence("Dopisałem."), Speech(more, overlap=True))
+            self.state(State.LISTENING)
+            self.assertNotIn(Close(), self.do(Timeout("question")))
+            self.do(Off(), On())
+
+    def test_goodbye_to_a_question_about_consent_refuses_it(self):
+        self.confirming()
+        self.assertEqual(self.do(Speech("Dzięki, Claude.")), [Answer("1", False), Close(), Say(BYE)])
+
+    def leaving(self):
+        self.c = Conversation()
+        self.do(Speech("Hej Claude"))
+        self.goodbye()
+
+    def test_while_it_says_goodbye(self):
+        self.leaving()
+        # Its own voice, a last word, late news: it neither stops nor starts anything.
+        self.assertEqual(self.c.handle(SpeechStarted()), [])
+        self.assertEqual(self.do(Speech("na razie", overlap=True), Speech("a jutro?", overlap=True), Sentence("x"), TurnDone()), [])
+        self.assertEqual(self.do(Ask("1", "Mogę?")), [Answer("1", False)])
+        self.assertEqual(self.do(Spoken()), [Play("off")])
+        for end, state in ((Speech("stop"), State.WAITING), (Written("stop"), State.WAITING), (Off(), State.OFF)):
+            self.leaving()
+            self.assertEqual(self.do(end), [Hush(), Play("off")])
+            self.state(state)
+        self.leaving()
+        self.assertEqual(self.do(Speech("Hej Claude", overlap=True)), [Hush(), Open(False), Play("listening")])
+        self.leaving()
+        self.assertEqual(self.do(Written("a")), [])
+        self.assertEqual(self.do(Spoken()), [Play("off"), Open(False), Send("a", True)])
+
+    def test_goodbye_while_it_writes(self):
+        self.do(Speech("Hej Claude"), Written("a"))
+        self.assertEqual(self.do(Speech("Dzięki, Claude."), Sentence("b"), TurnDone()), [Write("b"), Close(), Say(BYE)])
 
     # confirming
 
