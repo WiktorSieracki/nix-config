@@ -127,7 +127,7 @@
           };
           launch = lib.mkOption {
             default = null;
-            description = "Opt-in for GUI apps used every day: the VM starts the app in a headless compositor and waits for its window.";
+            description = "Opt-in for GUI apps used every day: the VM starts the app in a headless compositor and waits for its window, which has to outlive the process that started the app.";
             type = lib.types.nullOr (lib.types.submodule {
               options = {
                 command = lib.mkOption {
@@ -305,14 +305,24 @@
             if "${launch.window}" in app_ids():
                 break
             time.sleep(1)
+        # The process niri starts an app from exits right after the start. The app
+        # has to survive that, which bwrap's --die-with-parent prevents.
+        machine.succeed("kill -9 $(cat /run/user/$(id -u tester)/launch-parent.pid)")
         # An app that opens and dies at once does not count as started.
         time.sleep(5)
         open_windows = app_ids()
         if "${launch.window}" not in open_windows:
             print(machine.execute("journalctl _UID=$(id -u tester) --no-pager | grep -v dbus-broker | tail -60")[1])
-            raise Exception(f"${launch.command} opened no window '${launch.window}', only: {open_windows}")
+            raise Exception(f"${launch.command} has no window '${launch.window}' (never opened, or died with its parent), only: {open_windows}")
       '';
-      launchModule = {pkgs, ...}: {
+      launchModule = {pkgs, ...}: let
+        # Stays the app's parent until the test script kills it.
+        launchParent = pkgs.writeShellScript "launch-parent" ''
+          echo $$ > "$XDG_RUNTIME_DIR/launch-parent.pid"
+          ${launch.command} &
+          exec ${pkgs.coreutils}/bin/sleep infinity
+        '';
+      in {
         virtualisation.memorySize = lib.mkOverride 900 3072;
         virtualisation.cores = lib.mkOverride 900 2;
         environment.systemPackages = [pkgs.sway];
@@ -326,7 +336,7 @@
           # The import is what every real session does; without it a program that
           # starts through `systemd-run --user` (t3code) finds no display.
           # A login shell: the app has to find itself on the account's PATH.
-          serviceConfig.ExecStart = "${pkgs.bash}/bin/bash -lc 'exec sway --config ${pkgs.writeText "launch-test" "exec systemctl --user import-environment WAYLAND_DISPLAY DISPLAY && ${launch.command}\n"}'";
+          serviceConfig.ExecStart = "${pkgs.bash}/bin/bash -lc 'exec sway --config ${pkgs.writeText "launch-test" "exec systemctl --user import-environment WAYLAND_DISPLAY DISPLAY && ${launchParent}\n"}'";
         };
       };
 
