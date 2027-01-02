@@ -34,6 +34,8 @@ runs:
         sudo udevadm trigger --name-match=kvm
     # The caches are listed here rather than in flake.nix's nixConfig (which this
     # repo deliberately does not have -- see the comment there).
+    # cache.nixos-cuda.org is the one the nvidia feature adds on the desktop:
+    # without it the runner compiles sunshine with CUDA.
     # build-dir MUST point at the /nix volume (nothing-but-nix creates /nix/build
     # exactly for this): without it the daemon builds the VM images in /tmp on /,
     # where little is left after the carve-out.
@@ -42,8 +44,8 @@ runs:
       with:
         extra_nix_config: |
           experimental-features = nix-command flakes
-          extra-substituters = https://nix-community.cachix.org https://cache.numtide.com https://wiktor-nixos.cachix.org
-          extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs= niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g= wiktor-nixos.cachix.org-1:3DOZHbBhM0h+YZFUZ1zZikBSLC7cTbZglgQEhF7Gi2M=
+          extra-substituters = https://nix-community.cachix.org https://cache.numtide.com https://wiktor-nixos.cachix.org https://cache.nixos-cuda.org
+          extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs= niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g= wiktor-nixos.cachix.org-1:3DOZHbBhM0h+YZFUZ1zZikBSLC7cTbZglgQEhF7Gi2M= cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M=
           ${{ inputs.vm == 'true' && 'build-dir = /nix/build' || '' }}
     # skipPush: the cache is public, and pushing whatever a job builds had put
     # repackaged Discord, Slack and Chrome in it. By default the action runs `cachix use`,

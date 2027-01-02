@@ -27,27 +27,37 @@
       libxrender
       dbus
     ];
-    # turbo (only a build tool here) uses `box` patterns, which rustc 1.100
-    # removed. Same rewrite as upstream's, not released yet:
-    # https://github.com/vercel/turborepo/pull/14365
-    # `--replace-fail` stops the build once nixpkgs has it; drop this then.
-    turbo-unwrapped = pkgs.turbo-unwrapped.overrideAttrs (old: {
-      postPatch =
-        (old.postPatch or "")
-        + ''
-          substituteInPlace crates/turborepo-{cache,lsp}/src/lib.rs \
-            --replace-fail '#![feature(box_patterns)]' '#![feature(deref_patterns)]'
-          substituteInPlace crates/turborepo-cache/src/multiplexer.rs \
-            --replace-fail 'box turborepo_api_client::Error::CacheDisabled { .. }' \
-              'deref!(turborepo_api_client::Error::CacheDisabled { .. })'
-          substituteInPlace crates/turborepo-lsp/src/lib.rs \
-            --replace-fail 'box DaemonError::VersionMismatch(message)' \
-              'deref!(DaemonError::VersionMismatch(message))'
-        '';
+    # Upstream's own static binary: only a build tool here, and nixpkgs' turbo
+    # 2.11.14 does not compile with rustc 1.100. Patching it worked, but then
+    # every build of the desktop compiled it, for up to 40 minutes. See notes.md.
+    turbo-unwrapped = pkgs.stdenvNoCC.mkDerivation (finalAttrs: {
+      pname = "turbo-bin";
+      version = "2.11.14";
+      src = pkgs.fetchurl {
+        url = "https://registry.npmjs.org/@turbo/linux-64/-/linux-64-${finalAttrs.version}.tgz";
+        hash = "sha512-AqmDeAQy8w4ABe4PQ9letFbE6OW/2VZu+O6yG9mxTPoXtc4kMR3sG6k4oJnzrt01bc7S5csVgxL80zqbp8NMOA==";
+      };
+      dontStrip = true;
+      installPhase = ''
+        runHook preInstall
+        install -Dm755 bin/turbo $out/bin/turbo
+        runHook postInstall
+      '';
+      doInstallCheck = true;
+      installCheckPhase = ''
+        [ "$($out/bin/turbo --version)" = ${finalAttrs.version} ]
+      '';
+      meta = {
+        inherit (pkgs.turbo-unwrapped.meta) description homepage changelog license mainProgram maintainers;
+        platforms = ["x86_64-linux"];
+        sourceProvenance = [lib.sourceTypes.binaryNativeCode];
+      };
     });
-    modrinth-app-unwrapped = pkgs.modrinth-app-unwrapped.override {
+    # doCheck: upstream's check compiles the app a second time, ten minutes, to
+    # run its single unit test.
+    modrinth-app-unwrapped = (pkgs.modrinth-app-unwrapped.override {
       turbo = pkgs.turbo.override {inherit turbo-unwrapped;};
-    };
+    }).overrideAttrs {doCheck = false;};
     modrinth-app = (pkgs.modrinth-app.override {inherit modrinth-app-unwrapped;}).overrideAttrs (old: {
       runtimeDependencies = old.runtimeDependencies + ":" + lib.makeLibraryPath gameLibs;
     });
