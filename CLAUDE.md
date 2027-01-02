@@ -109,9 +109,16 @@ for the full model; the harness lives in `modules/feature-tests.nix`. Key pieces
   one in a host's `features.json` puts its test back in CI.
   They run on the pull request, one runner per check, and only the ones whose
   result is not in Cachix yet. `main` requires the summary job `ci-ok`.
-- **`system-<host>` checks** — the full system of each real host, built in CI
-  (only when it changed), with its size and the change against the target branch
-  in the job summary. Do not build them locally for a check: tens of GiB.
+- **`system-<host>` checks** — the full system of each host, with its size and
+  the change against the target branch in the job summary. A pull request builds
+  one only when it brings that host a new program, version or download, or
+  changes `flake.lock`; otherwise evaluating the host and the feature tests are
+  enough, and the summary of `plan` says "left for main". After the merge `main`
+  builds every host that is not in the cache yet, and a red run opens the issue
+  "main is broken: the full tests are failing" (closed by the next green one).
+  To build the hosts on a branch before merging:
+  `gh workflow run feature-tests.yaml --ref <branch>`. Do not build them locally
+  for a check: tens of GiB.
 - **Binary cache** — `wiktor-nixos.cachix.org` is public. Only test results and
   the packages registered in `flake.cachePackages` go there; that option takes a
   package only with an explicit free `meta.license`. Register what we compile
