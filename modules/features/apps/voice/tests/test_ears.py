@@ -55,7 +55,7 @@ class Hearing(unittest.TestCase):
             self.assertIn("na liście", rest)
 
     def test_commands(self):
-        for text, kind in (("Dzięki, to wszystko.", Kind.CLOSE), ("Stop!", Kind.STOP), ("Wróć do poprzedniej.", Kind.RESUME)):
+        for text, kind in (("Dzięki, to wszystko.", Kind.CLOSE), ("Dzięki Kloud.", Kind.GOODBYE), ("Do widzenia.", Kind.GOODBYE), ("Stop!", Kind.STOP), ("Wróć do poprzedniej.", Kind.RESUME)):
             with self.subTest(text):
                 self.assertIs(parse(" ".join(self.hear(self.say(text)))).kind, kind)
 

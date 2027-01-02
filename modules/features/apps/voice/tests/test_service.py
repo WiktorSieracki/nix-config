@@ -10,7 +10,7 @@ import numpy as np
 
 from voice import draw
 from voice.audio import FRAME, SOUND_RATE, Microphone, Speaker
-from voice.conversation import CUT_IN, Off, Send, Sentence, State, TurnDone
+from voice.conversation import BYE, CUT_IN, Off, Send, Sentence, State, TurnDone
 from voice.ears import Piece
 from voice.history import MOST, History
 from voice.service import Service
@@ -133,6 +133,9 @@ class Whole(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.05)
             self.state(State.LISTENING)
             await self.hear("Dzięki, to wszystko")
+            self.assertEqual(self.s.mouth.said[-1], BYE)
+            self.s.speaker.over.set()
+            await asyncio.sleep(0.05)
             self.state(State.WAITING)
             self.assertTrue(session.closed)
         for word in ("tajne", "godzina", "Piąta"):
@@ -270,6 +273,24 @@ class Whole(unittest.IsolatedAsyncioTestCase):
         (self.tmp / "h").write_text("{")
         with self.assertLogs("voice", "WARNING"):
             self.assertEqual(History(self.tmp / "h", "boot").entries, [])
+
+    async def test_goodbye_while_it_talks(self):
+        await self.hear("Hej Claude, opowiedz bajkę")
+        await asyncio.sleep(0.9)
+        session = self.sessions[0]
+        session.emit(Sentence("Dawno temu."))
+        await asyncio.wait_for(self.s.speaker.playing.wait(), 1)
+        await self.hear("Dzięki, cloud.")
+        await asyncio.sleep(0.9)
+        session.emit(Sentence("Za górami."))
+        # Its goodbye is an entry of its own, not the end of the fairy tale.
+        self.assertEqual([e["text"] for e in self.s.history.entries], ["opowiedz bajkę", "Dawno temu.", BYE])
+        self.assertIsNone(self.s.session)
+        await asyncio.wait_for(self.s.speaker.playing.wait(), 1)
+        self.s.speaker.over.set()
+        await self.hear("a co jutro?")
+        self.state(State.WAITING)
+        self.assertEqual(len(self.sessions), 1)
 
     async def test_stop_cuts_and_old_news_is_dropped(self):
         await self.hear("Hej Claude, opowiedz bajkę")

@@ -1,6 +1,6 @@
 # voice — feature notes
 
-"Hej Claude" wakes it, "dzięki, to wszystko" or 30 s of silence ends it, "stop"
+"Hej Claude" wakes it, "dzięki, Claude" or 30 s of silence ends it, "stop"
 cuts an answer. One conversation lasts until the computer is started again; "wróć
 do poprzedniej" resumes the one before that. `voice on|off|toggle|status`, also in
 the menu. Off really lets go of the microphone.
@@ -265,3 +265,18 @@ Reymont), measured with threshold 0.5.
 differently on another processor. With changes of that kind the sentence came out as
 "Okej, Klot" in 4 of 24 tries, and no other spelling was safe either. The test now
 says five spellings and wants two of them to wake.
+
+## 2027-01-02 — saying goodbye
+
+"Dzięki, Claude" alone ends the conversation: it says "Na razie!" and waits for the
+next "hej Claude". So do "dzięki, to wszystko" and "do widzenia".
+
+- Thanks count only with the name; Parakeet writes Claude, Claud, Klaud, Klaut,
+  Klot, Clot, cloud, and "pa pa" as Papa. Wiktor's own "Dzięki i to wszystko" went
+  to Claude as a question before.
+- It ends after the same silence that ends a question, so "Dzięki, Claude… a teraz
+  sprawdź pogodę" goes on. After an unsent order thanks are only polite.
+- While it speaks, it cuts in. While it works in silence, the work is finished and
+  the answer read first: thanks often follow an order. "Dzięki, to wszystko" and
+  "stop" end it at once.
+- The goodbye is a fixed sentence. The session is closed before it is said.
