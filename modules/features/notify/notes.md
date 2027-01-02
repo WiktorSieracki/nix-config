@@ -1,6 +1,6 @@
 # feature notes: notify
 
-*Last updated: 2026-12-28*
+*Last updated: 2027-01-02*
 
 Any service that fails, system or user, sends its name, the host and the result
 to the phone. `notify-phone TITLE [TEXT]` sends anything else:
@@ -8,17 +8,31 @@ to the phone. `notify-phone TITLE [TEXT]` sends anything else:
 
 ## Turning it on
 
-No host enables this yet: the channel is not chosen (#102). The code speaks the
-ntfy protocol and knows only one URL, so public or self-hosted ntfy is a matter
-of what the secret says.
+Only `desktopNixos` enables this (2027-01-02), over the public ntfy.sh. The code
+speaks the ntfy protocol and knows only one URL, so public or self-hosted ntfy is
+a matter of what the secret says. ntfy.sh can read the messages: the host, the
+unit's name and its result.
 
-1. Make a topic nobody can guess: `echo "https://ntfy.sh/$(openssl rand -hex 16)"`.
-   Subscribe to it in the ntfy app on the phone.
-2. Put the URL into **both** files as `notifyUrl`: `sops secrets.yaml` (desktop,
-   laptop) and `sops secrets-vps.yaml` (VPS). A host without the key fails to
-   activate.
-3. Add `"notify"` to `system` in the host's `features.json` and switch. Log out
-   and in once: user services read the secret through the `notify` group.
+1. Make a topic nobody can guess and put its URL into the file the host reads, as
+   `notifyUrl`: `secrets.yaml` for the desktop and the laptop (already there),
+   `secrets-vps.yaml` for the VPS. This neither prints it nor leaves it in the
+   shell's history. A host without the key fails to activate.
+
+   ```
+   openssl rand -hex 16 | sed 's|.*|"https://ntfy.sh/&"|' | sops set --value-stdin secrets.yaml '["notifyUrl"]'
+   ```
+2. Show the topic on your own screen, as text and as a QR code, and subscribe to it
+   in the ntfy app. The code holds an `ntfy://` link, which Android hands to the
+   app; if the camera does not offer that, type the part after the last `/` under
+   "Subscribe to topic".
+
+   ```
+   sops decrypt --extract '["notifyUrl"]' secrets.yaml | sed 's|^https|ntfy|;s|$|\n|' | tee /dev/stderr | tr -d '\n' | nix run nixpkgs#qrencode -- -t ANSIUTF8
+   ```
+3. Add `"notify"` to `system` in the host's `features.json`, switch, and reboot.
+   User services read the secret through the `notify` group, which a running user
+   manager does not pick up. Logging out is not enough for an account that lingers,
+   and wiktor's does.
 4. `systemd-run --unit=notify-test false`, then the same with `--user`: two
    messages.
 

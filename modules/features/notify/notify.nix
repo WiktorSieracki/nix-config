@@ -35,7 +35,7 @@ let
     '';
 in {
   # Failed services, dying disks and anything a script wants to say reach the
-  # phone. Off on every host until there is a topic to send to: see notes.md.
+  # phone. A host needs a topic to send to before it enables this: see notes.md.
   flake.modules.nixos.notify = {
     lib,
     pkgs,

@@ -178,7 +178,7 @@ it: `nix flake init -t <this repo>#latex` or `#java`. Details: `modules/on-deman
 
 | Host           | Key extras                                                                                  |
 | -------------- | ------------------------------------------------------------------------------------------- |
-| `desktopNixos` | NVIDIA GPU, sunshine (game streaming), mouse, latex (on demand), ollama, obsidian, waydroid, zeditor, Handy, t3code (with a phone over adb), todoist, usage-history, a second `work` account |
+| `desktopNixos` | NVIDIA GPU, sunshine (game streaming), mouse, latex (on demand), ollama, obsidian, waydroid, zeditor, Handy, t3code (with a phone over adb), todoist, usage-history, notify (failed services to the phone), a second `work` account |
 | `laptopNixos`  | Eduroam WiFi, fingerprint reader, moonlight (plays what the desktop streams), pstack; omits nvidia/mouse/latex/ollama/obsidian/waydroid/zeditor/handy/t3code/todoist |
 | `vpsNixos`     | Headless cloud VPS: t3code-server + agents over Tailscale, todoist-cli, gazeta (newsletter at `/gazeta/`), disko layout, installed with nixos-anywhere (see `modules/hosts/vps-nixos/notes.md`) |
 
