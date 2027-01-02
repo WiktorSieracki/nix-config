@@ -53,3 +53,22 @@ starts it through `SYSTEMD_WANTS`, at boot and on every plug-in. No mouse, no ru
 - A mouse that stays plugged in through the first `switch` to this version is
   re-applied by that switch, but later ones reach it only after a reboot or
   re-plug. By hand: `g502-apply-buttons`.
+
+## 2027-01-02 — the mute button mutes Discord, not the microphone
+
+Muting the default source also silenced the voice assistant. `mic-mute-toggle` now
+mutes only Discord's recording stream; `discord-mic-guard` (user unit) keeps it so.
+
+- The wanted state is the file `~/.local/state/discord-mic/muted`. It survives a
+  reboot, as the mute of the source did. Discord's stream always follows it: a mute
+  changed in a mixer is put back.
+- Discord makes a new stream for every channel. WirePlumber restores the last mute
+  of a stream with the same name, which is not enough: a press outside a call never
+  reaches it. Without the guard the next call would start with the old state.
+- Discord has two recording streams. `WEBRTC VoiceEngine` is the microphone,
+  recognised by its binary (`.Discord-wrapped`), since other programs built on
+  WebRTC may use the same name. `discord_capture` is the sound of a shared screen
+  and stays on.
+- The notification reports what PipeWire says after the press. Discord's own mute
+  button is invisible from outside, so "can hear you" does not cover it.
+- Discord in a browser is not covered: its stream belongs to the browser.
